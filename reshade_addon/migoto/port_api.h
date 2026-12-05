@@ -368,7 +368,9 @@ void ForEachTextureRuleVar(void (*cb)(uint32_t hash, const wchar_t* fq, const fl
 
 void ForEachSkipTextureOverride(void (*cb)(uint32_t hash, const wchar_t* fq_section, void* user), void* user);
 // The same body rule without needing a skip: sections that only set variables, test them, or skip.
-void ForEachVarTextureOverride(void (*cb)(uint32_t hash, const wchar_t* fq_section, void* user), void* user);
+// `conditional` is true when the section's body contains an `if` (e.g. gated on `$active == 1`).
+void ForEachVarTextureOverride(
+    void (*cb)(uint32_t hash, const wchar_t* fq_section, bool conditional, void* user), void* user);
 
 float GetVar(const wchar_t* fq_name, float def);
 float GetVarNs(const wchar_t* ns, const wchar_t* name, float def);

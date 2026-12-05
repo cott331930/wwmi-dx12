@@ -673,7 +673,7 @@ bool TextureHashHasSections(uint32_t hash)
 
 } // namespace PortApi
 // Is every command of `cl` one a skip section may hold (see ForEachSkipTextureOverride)? Counts the skips.
-static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips)
+static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips, bool* has_if = nullptr)
 {
     if (!cl) return true;
     for (const auto& c : cl->commands) {
@@ -684,10 +684,11 @@ static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips)
         }
         if (dynamic_cast<AssignmentCommand*>(cmd) || dynamic_cast<CommandPlaceholder*>(cmd)) continue;
         if (auto* ic = dynamic_cast<IfCommand*>(cmd)) {
-            if (SkipSectionBodyIsSafe(ic->true_commands_pre.get(), skips) &&
-                SkipSectionBodyIsSafe(ic->true_commands_post.get(), skips) &&
-                SkipSectionBodyIsSafe(ic->false_commands_pre.get(), skips) &&
-                SkipSectionBodyIsSafe(ic->false_commands_post.get(), skips))
+            if (has_if) *has_if = true;
+            if (SkipSectionBodyIsSafe(ic->true_commands_pre.get(), skips, has_if) &&
+                SkipSectionBodyIsSafe(ic->true_commands_post.get(), skips, has_if) &&
+                SkipSectionBodyIsSafe(ic->false_commands_pre.get(), skips, has_if) &&
+                SkipSectionBodyIsSafe(ic->false_commands_post.get(), skips, has_if))
                 continue;
             return false;
         }
@@ -696,7 +697,7 @@ static bool SkipSectionBodyIsSafe(const CommandList* cl, int* skips)
     return true;
 }
 namespace PortApi {
-static void ForEachSafeTextureOverride(void (*cb)(uint32_t, const wchar_t*, void*), void* user, bool need_skip)
+static void ForEachSafeTextureOverride(void (*cb)(uint32_t, const wchar_t*, bool, void*), void* user, bool need_skip)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
     if (!g_loaded || !cb) return;
@@ -705,17 +706,27 @@ static void ForEachSafeTextureOverride(void (*cb)(uint32_t, const wchar_t*, void
             if (to.match_first_index.op != FuzzyMatchOp::ALWAYS) continue; // ranged: a component's own section
             int skips = 0;
             int post_skips = 0;
-            if (!SkipSectionBodyIsSafe(&to.command_list, &skips) || (need_skip && !skips)) continue;
-            if (!SkipSectionBodyIsSafe(&to.post_command_list, &post_skips)) continue;
-            cb(kv.first, to.ini_section.c_str(), user);
+            bool has_if = false;
+            if (!SkipSectionBodyIsSafe(&to.command_list, &skips, &has_if) || (need_skip && !skips)) continue;
+            if (!SkipSectionBodyIsSafe(&to.post_command_list, &post_skips, &has_if)) continue;
+            cb(kv.first, to.ini_section.c_str(), has_if, user);
         }
     }
 }
 void ForEachSkipTextureOverride(void (*cb)(uint32_t, const wchar_t*, void*), void* user)
 {
-    ForEachSafeTextureOverride(cb, user, true);
+    struct SkipCtx {
+        void (*cb)(uint32_t, const wchar_t*, void*);
+        void* user;
+    } ctx{ cb, user };
+    ForEachSafeTextureOverride(
+        [](uint32_t hash, const wchar_t* fq, bool, void* u) {
+            auto* c = (SkipCtx*)u;
+            c->cb(hash, fq, c->user);
+        },
+        &ctx, true);
 }
-void ForEachVarTextureOverride(void (*cb)(uint32_t, const wchar_t*, void*), void* user)
+void ForEachVarTextureOverride(void (*cb)(uint32_t, const wchar_t*, bool, void*), void* user)
 {
     ForEachSafeTextureOverride(cb, user, false);
 }

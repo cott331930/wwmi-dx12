@@ -22,6 +22,7 @@ struct PresenceTriggers::PerSet : SetState {
     struct ModelFlag {
         uint32_t hash = 0;
         std::wstring fq;
+        bool conditional = false; // true if body has an `if`, so unconditional setters (e.g. `$active = 1`) run first
         std::vector<int> mods; // units whose components carry the hash: their claim is a draw of the model
     };
     std::vector<ModelFlag> model_flags; // other mods' variable-only sections keyed to a model's hash
@@ -75,7 +76,7 @@ void PresenceTriggers::Tick()
         {
             auto meshes = std::make_shared<std::unordered_set<uint32_t>>();
             PortApi::ForEachVarTextureOverride(
-                [](uint32_t hash, const wchar_t* fq, void* user) {
+                [](uint32_t hash, const wchar_t* fq, bool, void* user) {
                     if (!hash || g_tex_rules.Now().hash_to_rule.count(hash)) return;
                     if (((std::unordered_set<uint32_t>*)user)->insert(hash).second)
                         logger::write(
@@ -88,7 +89,7 @@ void PresenceTriggers::Tick()
         }
         {
             PortApi::ForEachVarTextureOverride(
-                [](uint32_t hash, const wchar_t* fq, void* user) {
+                [](uint32_t hash, const wchar_t* fq, bool conditional, void* user) {
                     if (!hash || !fq || g_tex_rules.Now().hash_to_rule.count(hash)) return;
                     const wchar_t* a = wcschr(fq, L'\\');
                     const wchar_t* z = wcsrchr(fq, L'\\');
@@ -96,9 +97,11 @@ void PresenceTriggers::Tick()
                     const size_t n = (size_t)(z - a - 1);
                     for (const GeoMod& gm : Mods().Units())
                         if (gm.wcl_ns.size() == n && _wcsnicmp(gm.wcl_ns.c_str(), a + 1, n) == 0) return;
-                    ((std::vector<PerSet::ModelFlag>*)user)->push_back(PerSet::ModelFlag{ hash, fq, {} });
+                    ((std::vector<PerSet::ModelFlag>*)user)->push_back(PerSet::ModelFlag{ hash, fq, conditional, {} });
                 },
                 &ps.model_flags);
+            std::stable_partition(ps.model_flags.begin(), ps.model_flags.end(),
+                [](const PerSet::ModelFlag& mf) { return !mf.conditional; });
             auto hashes = std::make_shared<std::unordered_set<uint32_t>>();
             size_t on_mods = 0;
             for (PerSet::ModelFlag& mf : ps.model_flags) {
