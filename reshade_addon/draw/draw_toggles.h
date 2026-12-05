@@ -15,7 +15,7 @@ struct DrawToggles {
     bool wcl_draw = true; // execute ini command lists (off = none run)
     float custom_blend_factor = -1.0f; // -1 = use the ini's factor
     bool shadow_vanilla = false; // release depth-only passes to the game
-    bool shadow_via_claim = true; // claim them instead; needs g_shadow_vanilla off
+    bool shadow_via_claim = false; // claim them instead; needs g_shadow_vanilla off
     bool push_game_vb = true;
     bool skel_copies = true; // one merged skeleton per copy of a character in a frame (B20)
     int dbg_comp5_suppress_rtv = -1; // bow A/B: drop comp5 passes with this rtv count
