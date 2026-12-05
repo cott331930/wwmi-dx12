@@ -259,6 +259,38 @@ void ShapekeyResolver::U0Claim(SkU0Ident& ck, unsigned cand_hash, unsigned cand_
             if (ck.claims == 0) ck.owner = dmo;
             ++ck.claims;
         }
+        // Multi-INI merged mods share one IB/shapekey hash across inactive sibling INIs whose
+        // $object_detected was stamped via `.with`. Narrow ambiguity to variants actually drawing.
+        if (ck.claims > 1) {
+            int active_owner = -1;
+            int active_claims = 0;
+            uint32_t best_age = 0xFFFFFFFFu;
+            int best_owner = -1;
+            int best_count = 0;
+            for (int dmo = 0; dmo < (int)Mods().Count(); ++dmo) {
+                if (!Mods().GeomEnabled(dmo)) continue;
+                if (!Mods().OnScreen(dmo)) continue;
+                if (!identity_.ModDeclaresCb(dmo, cand_hash)) continue;
+                const uint32_t age = Mods().DrawAge(dmo);
+                if (age > 4u) continue;
+                if (active_claims == 0) active_owner = dmo;
+                ++active_claims;
+                if (age < best_age) {
+                    best_age = age;
+                    best_owner = dmo;
+                    best_count = 1;
+                } else if (age == best_age) {
+                    ++best_count;
+                }
+            }
+            if (active_claims == 1) {
+                ck.owner = active_owner;
+                ck.claims = 1;
+            } else if (active_claims > 1 && best_count == 1) {
+                ck.owner = best_owner;
+                ck.claims = 1;
+            }
+        }
         ck.declared = (ck.claims == 1) ? 1 : 0;
         if (g_debug) {
             if (ck.claims == 1)

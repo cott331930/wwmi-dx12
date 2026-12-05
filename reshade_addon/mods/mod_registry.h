@@ -18,6 +18,7 @@ struct GeoMod {
     float* det_slot = nullptr;
     float* enabled_slot = nullptr;
     uint32_t last_char_frame = 0; // g_frame_id of the last claimed draw of this unit's character; 0 = never
+    uint32_t last_draw_frame = 0; // g_frame_id of the last draw this unit actually replaced/skipped; 0 = never
     float det_at_keys = 0.f; // $object_detected sampled at key-poll time, before [Present]'s post pass clears it
     bool geom_enabled = true; // $mod_enabled sampled after [Present]'s post pass; what GeomEnabled answers
     bool reads_ps_cb = false; // a line of its inis reads ps-cbN (`= ref ps-cb4`): A4 pushes the decensored copy
@@ -55,6 +56,8 @@ public:
     bool GeomEnabled(int mod_id) const;
     uint32_t ClaimAge(int mod_id) const;
     bool OnScreen(int mod_id) const { return ClaimAge(mod_id) <= 4u; }
+    uint32_t DrawAge(int mod_id) const;
+    bool DrawingRecently(int mod_id) const { return DrawAge(mod_id) <= 4u; }
     // The geometry units discovered and described from their engine's parse, and the component table filled.
     void Build();
     static std::vector<DiscoveredMod> Discover();

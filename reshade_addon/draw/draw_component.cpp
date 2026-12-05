@@ -570,6 +570,7 @@ static bool FinishSection(ComponentRun& run, bool ran, bool skip_orig, ID3D12Res
     ++unit.sect_runs;
     if (ran && skip_orig) ++unit.skip_orig;
     if (ran) unit.replaced += run.did;
+    if (ran && (skip_orig || run.did > 0)) unit.last_draw_frame = g_frame_id;
     if (!ran) return false;
     g_draw_stats.draw_replace_count += run.did;
     g_draw_stats.wwmi_geom_count += run.did;

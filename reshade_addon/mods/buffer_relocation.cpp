@@ -194,7 +194,8 @@ void BufferRelocator::ClearDeclared()
 void BufferRelocator::Declare(uint32_t hash, const BufResize& want)
 {
     std::lock_guard<std::mutex> l(declared_mtx_);
-    declared_[hash] = want;
+    auto& cur = declared_[hash];
+    if (want.bytes() > cur.bytes()) cur = want;
 }
 
 BufResize BufferRelocator::Declared(uint32_t hash)

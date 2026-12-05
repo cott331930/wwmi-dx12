@@ -84,6 +84,13 @@ uint32_t ModRegistry::ClaimAge(int mod_id) const
     return f == 0 ? 0xFFFFFFFFu : (uint32_t)(g_frame_id - f);
 }
 
+uint32_t ModRegistry::DrawAge(int mod_id) const
+{
+    if (mod_id < 0 || mod_id >= (int)units_.size()) return 0xFFFFFFFFu;
+    const uint32_t f = units_[mod_id].last_draw_frame;
+    return f == 0 ? 0xFFFFFFFFu : (uint32_t)(g_frame_id - f);
+}
+
 void ModRegistry::Build()
 {
     parse_gen_ = PortApi::LoadGeneration();
