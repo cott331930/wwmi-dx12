@@ -166,6 +166,7 @@ void SectionDrawIndexed(ComponentRun& run, uint32_t c, uint32_t s2, uint32_t b2)
             return;
         }
     }
+    MigotoPort::FlushPendingUploads(d3d12_cl);
     MigotoPort::FlushUavBarriers(d3d12_cl);
     const VfRestore vf_restore = g_rt_draw.SkinDraw(cmd_list, d3d12_cl, dm, wc, c, s2, first_index, index_count, vertex_offset,
         vs_hash, dc.b4_va, dc.b4_root, run.rtpal_no_merge);

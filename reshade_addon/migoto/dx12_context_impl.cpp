@@ -258,7 +258,10 @@ bool ShimBufferForCompute(
     D3D12_HEAP_PROPERTIES hp{};
     D3D12_HEAP_FLAGS hf{};
     const bool upload = SUCCEEDED(wr->dx12->GetHeapProperties(&hp, &hf)) && hp.Type == D3D12_HEAP_TYPE_UPLOAD;
-    if (!upload) TransitionResource(cl, b, to);
+    if (!upload) {
+        FlushPendingUploads(cl);
+        TransitionResource(cl, b, to);
+    }
     out->res = wr->dx12;
     out->va = va;
     out->size = sz;
@@ -289,7 +292,10 @@ bool ShimObjectForeign(void* object)
 static void ReadyForGameDraw(ID3D12GraphicsCommandList* cl, ID3D11Resource* res, D3D12_RESOURCE_STATES to)
 {
     WrapResource* w = AsWrapResource(res);
-    if (w && w->dx12 && OwnedBuffer(w->dx12)) OwnedTransition(cl, w->dx12, to);
+    if (w && w->dx12 && OwnedBuffer(w->dx12)) {
+        FlushPendingUploads(cl);
+        OwnedTransition(cl, w->dx12, to);
+    }
 }
 
 void STDMETHODCALLTYPE Dx12Context::VSSetShaderResources(UINT s, UINT n, ID3D11ShaderResourceView* const* v)
@@ -353,9 +359,10 @@ static void PublishVsCbRoots(UINT s, UINT n)
             va += skip;
             sz = (UINT)bytes;
             WrapResource* w = AsWrapResource(st.cb[0][slot]);
-            const D3D12_GPU_VIRTUAL_ADDRESS snap = (w && w->dx12 && OwnedBuffer(w->dx12))
-                ? StaticCbSnapshot(br.cl, w->dx12, va - w->dx12->GetGPUVirtualAddress(), sz)
-                : 0;
+            const bool owned = w && w->dx12 && OwnedBuffer(w->dx12);
+            if (owned) FlushPendingUploads(br.cl);
+            const D3D12_GPU_VIRTUAL_ADDRESS snap =
+                owned ? StaticCbSnapshot(br.cl, w->dx12, va - w->dx12->GetGPUVirtualAddress(), sz) : 0;
             if (!snap) ReadyForGameDraw(br.cl, st.cb[0][slot], D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
             br.cl->SetGraphicsRootConstantBufferView((UINT)root, snap ? snap : va);
         }

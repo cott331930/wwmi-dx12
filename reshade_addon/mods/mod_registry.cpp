@@ -132,7 +132,8 @@ void ModRegistry::Build()
                 continue;
             }
             if (gm.mod.dir.empty()) gm.mod.dir = dm.dir; // only if their SectionFolder had none
-            WwmiMod::LoadResources(gm.mod, CurrentSet().held);
+            // Geometry buffers (.buf) are substantiated lazily on first use by 3Dmigoto's engine
+            // instead of blocking the first Present frame on startup or reload.
             if (!gm.mod.forward_map_file.empty()) {
                 std::wstring rel = gm.mod.forward_map_file;
                 for (auto& c : rel)

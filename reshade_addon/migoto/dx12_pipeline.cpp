@@ -674,6 +674,7 @@ std::vector<PendingUpload>& Uploads()
     static auto* v = new std::vector<PendingUpload>();
     return *v;
 }
+static std::atomic<bool> g_uploads_pending{ false };
 struct RetiredBuf {
     ID3D12Resource* res;
     uint64_t stamp;
@@ -1127,6 +1128,7 @@ void QueueUpload(ID3D11Resource* dst, const void* data, size_t bytes, uint64_t s
     std::lock_guard<std::mutex> l(Mtx());
     wr->queued_seq = seq;
     Uploads().push_back(std::move(u));
+    g_uploads_pending.store(true, std::memory_order_release);
 }
 
 void QueueTextureUpload(ID3D11Resource* dst, const D3D11_SUBRESOURCE_DATA* data, UINT subresources, uint64_t seq)
@@ -1234,6 +1236,7 @@ void QueueTextureUpload(ID3D11Resource* dst, const D3D11_SUBRESOURCE_DATA* data,
     std::lock_guard<std::mutex> l(Mtx());
     wr->queued_seq = seq;
     Uploads().push_back(std::move(u));
+    g_uploads_pending.store(true, std::memory_order_release);
 }
 
 uint64_t NextUploadSeq()
@@ -1254,6 +1257,7 @@ bool ListHoldsUpload(ID3D12GraphicsCommandList* cl, const WrapResource* wr)
 void FlushPendingUploads(ID3D12GraphicsCommandList* cl)
 {
     if (!cl) return;
+    if (!g_uploads_pending.load(std::memory_order_acquire)) return;
     PROF(PL_UploadFlush);
     const uint64_t recording = ListRecording(cl);
     std::vector<PendingUpload> todo;
@@ -1261,6 +1265,7 @@ void FlushPendingUploads(ID3D12GraphicsCommandList* cl)
         std::lock_guard<std::mutex> l(Mtx());
         if (Uploads().empty()) return;
         todo.swap(Uploads());
+        g_uploads_pending.store(false, std::memory_order_relaxed);
         for (const PendingUpload& u : todo)
             if (WrapResource* wr = AsWrapResource(u.dst)) wr->flushed = { u.seq, cl, recording };
         // Release only what the GPU is demonstrably done with, instead of everything queued last time.
