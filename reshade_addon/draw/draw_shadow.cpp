@@ -38,6 +38,7 @@ class ShadowCastTracker {
 public:
     // The pass recognised to the given stage: 0 = a character depth pass, 1 = its mesh claimed, 2 = replaced.
     void Recognised(int stage);
+    void NoteCast(bool replaced);
     // True = this draw casts the components into the target; else `replaced` says whether an earlier one did.
     bool Claim(const ShadowTarget& t, bool* replaced);
     void NoteReplaced(const ShadowTarget& t, bool replaced);
@@ -57,6 +58,8 @@ private:
     uint32_t n_pass_ = 0;
     uint32_t n_mesh_ = 0;
     uint32_t n_ok_ = 0;
+    uint32_t n_cast_ok_ = 0;
+    uint32_t n_cast_miss_ = 0;
     std::mutex watch_mutex_;
     std::set<uint64_t> watch_seen_;
     uint32_t watch_frame_ = 0xFFFFFFFFu;
@@ -71,14 +74,25 @@ void ShadowCastTracker::Recognised(int stage)
         recog_frame_ = g_frame_id;
         if (++recog_frames_ % 120 == 0) {
             logger::write("SHADOWRECOG last-120-frames: char-depth-passes=%u meshClaimed=%u fullyRecognised=%u"
+                          " castReplaced=%u castMiss=%u"
                           "  (passes>recognised => some frames fall back to the VANILLA shadow = flicker)",
-                n_pass_, n_mesh_, n_ok_);
-            n_pass_ = n_mesh_ = n_ok_ = 0;
+                n_pass_, n_mesh_, n_ok_, n_cast_ok_, n_cast_miss_);
+            n_pass_ = n_mesh_ = n_ok_ = n_cast_ok_ = n_cast_miss_ = 0;
         }
     }
     ++n_pass_;
     if (stage >= 1) ++n_mesh_;
     if (stage >= 2) ++n_ok_;
+}
+
+void ShadowCastTracker::NoteCast(bool replaced)
+{
+    if (g_diag_arms.shadow_recog_watch.load(std::memory_order_relaxed) <= 0) return;
+    std::lock_guard l(recog_mutex_);
+    if (replaced)
+        ++n_cast_ok_;
+    else
+        ++n_cast_miss_;
 }
 
 bool ShadowCastTracker::Claim(const ShadowTarget& t, bool* replaced)
@@ -233,5 +247,6 @@ bool CastModShadows(DrawContext& ctx)
         }
     }
     RestoreGameState(ctx);
+    g_shadow_casts.NoteCast(already_replaced);
     return already_replaced; // suppress only what we actually replaced
 }

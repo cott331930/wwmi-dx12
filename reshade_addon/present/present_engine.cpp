@@ -27,6 +27,7 @@
 #include "frame_sync.h"
 #include "present_toggles.h"
 #include "../textures/tex_place.h"
+#include "../textures/tex_select.h"
 #include "../textures/tex_slot_log.h"
 #include "../migoto/dx12_pipeline.h"
 #include "../migoto/port_api.h"
@@ -287,10 +288,7 @@ void EngineFrame::BeginList(Frame& f)
 void EngineFrame::DebugHotkeys(bool focused)
 {
 #ifdef WWMI_DEBUG
-    static bool s_np0 = false;
-    static bool s_np1 = false;
     static bool s_np2 = false;
-    static bool s_np3 = false;
     static bool s_np4 = false;
     const bool np4 = focused && (GetAsyncKeyState(VK_NUMPAD4) & 0x8000) != 0;
     if (np4 && !s_np4 && g_addon.capture_mode) {
@@ -336,43 +334,70 @@ void EngineFrame::DebugHotkeys(bool focused)
             }).detach();
         }
     }
-    const bool np0 = focused && (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) != 0;
-    const bool np1 = focused && (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) != 0;
     const bool np2 = focused && (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) != 0;
-    const bool np3 = focused && (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) != 0;
-    if (np0 && !s_np0) {
-        g_addon.capture_mode = !g_addon.capture_mode;
-        logger::write("CAPTURE MODE %s (Numpad 0) -- Numpad 1 = shapekey ring, 2 = G2 char dump, 3 = D10 draw log + "
-                      "TEXFLIP, 4 = texture load timing (start/stop, 60 s max), 5 = perf mark + 10 s report; each also "
-                      "writes a USER-MARK",
-            g_addon.capture_mode ? "ON" : "OFF");
-    }
-    // The overlay's G2 / D10 from the keyboard, for moments the overlay cannot be opened (an ult, a cutscene).
+    // The overlay's G2 from the keyboard, for moments the overlay cannot be opened (an ult, a cutscene).
     if (np2 && !s_np2 && g_addon.capture_mode) {
         logger::write("USER-MARK frame=%u (Numpad 2: G2 char dump)", g_frame_id);
         MigotoPort::FrameAnalysisArm(1, /*char_only*/ true, /*log_only*/ false);
     }
-    if (np3 && !s_np3 && g_addon.capture_mode) {
-        logger::write("USER-MARK frame=%u (Numpad 3: D10 draw log + TEXFLIP, TEXNOSWAP for 900 frames)", g_frame_id);
-        g_diag_arms.log_all_draws.store(2);
-        g_diag_arms.texflip_arm.store(8);
-        ++g_diag_arms.texflip_gen;
-        g_diag_arms.texnoswap_n.store(0);
-        ++g_diag_arms.texnoswap_gen;
-        g_diag_arms.texnoswap_arm.store(900);
-    }
     s_np2 = np2;
-    s_np3 = np3;
+#endif
+    if (!g_debug) return;
+    static bool s_np0 = false;
+    static bool s_np1 = false;
+    static bool s_np3 = false;
+    const bool np0 = focused && (GetAsyncKeyState(VK_NUMPAD0) & 0x8000) != 0;
+    const bool np1 = focused && (GetAsyncKeyState(VK_NUMPAD1) & 0x8000) != 0;
+    const bool np3 = focused && (GetAsyncKeyState(VK_NUMPAD3) & 0x8000) != 0;
+    if (np0 && !s_np0) {
+        g_addon.capture_mode = !g_addon.capture_mode;
+        if (g_addon.capture_mode) {
+            ++g_diag_arms.texflip_gen;
+            g_diag_arms.texnoswap_n.store(0, std::memory_order_relaxed);
+            ++g_diag_arms.texnoswap_gen;
+            g_diag_arms.texflip_arm.store(120, std::memory_order_relaxed);
+            g_diag_arms.texnoswap_arm.store(120, std::memory_order_relaxed);
+            g_diag_arms.shadow_recog_watch.store(240, std::memory_order_relaxed);
+            g_tex_select.ArmFlickerWatch(120);
+            MessageBeep(MB_OK);
+            logger::write("CAPTURE MODE ON (Numpad 0) -- continuous watch active (TEXFLIP, TEXFLICKER, TEXNOSWAP, "
+                          "SHADOWRECOG); Numpad 1 = mark moment, Numpad 3 = 2-frame draw dump, Numpad 0 = stop");
+        } else {
+            g_diag_arms.texflip_arm.store(0, std::memory_order_relaxed);
+            g_diag_arms.texnoswap_arm.store(0, std::memory_order_relaxed);
+            g_diag_arms.shadow_recog_watch.store(0, std::memory_order_relaxed);
+            g_tex_select.ArmFlickerWatch(0);
+            MessageBeep(MB_ICONASTERISK);
+            logger::write("CAPTURE MODE OFF (Numpad 0)");
+        }
+    }
+    if (g_addon.capture_mode) {
+        if (g_diag_arms.texflip_arm.load(std::memory_order_relaxed) < 60)
+            g_diag_arms.texflip_arm.store(120, std::memory_order_relaxed);
+        if (g_diag_arms.texnoswap_arm.load(std::memory_order_relaxed) < 60)
+            g_diag_arms.texnoswap_arm.store(120, std::memory_order_relaxed);
+        if (g_diag_arms.shadow_recog_watch.load(std::memory_order_relaxed) < 60)
+            g_diag_arms.shadow_recog_watch.store(240, std::memory_order_relaxed);
+        g_tex_select.ArmFlickerWatch(120);
+    }
+    if (np3 && !s_np3 && g_addon.capture_mode) {
+        logger::write("USER-MARK frame=%u (Numpad 3: D10 draw log + TEXFLIP, TEXNOSWAP refresh)", g_frame_id);
+        g_diag_arms.log_all_draws.store(2);
+        g_diag_arms.texflip_arm.store(120, std::memory_order_relaxed);
+        ++g_diag_arms.texflip_gen;
+        g_diag_arms.texnoswap_n.store(0, std::memory_order_relaxed);
+        ++g_diag_arms.texnoswap_gen;
+        g_diag_arms.texnoswap_arm.store(120, std::memory_order_relaxed);
+    }
     if (np1 && !s_np1 && g_addon.capture_mode) {
         static unsigned s_mark = 0;
         logger::write("USER-MARK #%u frame=%u (Numpad 1)", ++s_mark, g_frame_id);
         SkRing::Dump("Numpad 1");
+        MessageBeep(MB_ICONASTERISK);
     }
     s_np0 = np0;
     s_np1 = np1;
-#else
-    (void)focused;
-#endif
+    s_np3 = np3;
 }
 
 void EngineFrame::PresentPasses(Frame& f, std::vector<ChainProf>& cp)
