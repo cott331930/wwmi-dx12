@@ -42,6 +42,17 @@ thread_local uint64_t t_cmd_child = 0;
 thread_local bool t_bound_loading = false; // PortApi::BoundLoading
 thread_local CustomResource* t_this_loading = nullptr; // CommandObserver::ThisLoading
 thread_local bool t_load_copies_now = false; // CommandObserver::SetLoadCopiesNow
+thread_local bool t_suppress_skel_merge = false; // CommandObserver::SetSuppressSkelMerge
+
+bool ContainsI(const std::wstring& hay, const wchar_t* needle)
+{
+    if (!needle || !*needle) return false;
+    const size_t nlen = wcslen(needle);
+    if (hay.size() < nlen) return false;
+    for (size_t i = 0; i + nlen <= hay.size(); ++i)
+        if (_wcsnicmp(hay.c_str() + i, needle, nlen) == 0) return true;
+    return false;
+}
 
 bool ClassifyCommand(const CommandListCommand* cmd, ::CommandListState* state, ObservedCmd& o)
 {
@@ -262,6 +273,7 @@ public:
     bool file_to_custom = false; // file_src goes into a custom resource, which can wait for the background load
     ResourceCopyOperation* this_copy = nullptr;
     bool is_run = false;
+    bool is_skel_merge = false;
     CommandObserver::CmdCost* cost = nullptr;
     explicit ObservedCommand(std::shared_ptr<CommandListCommand> c)
         : inner(std::move(c))
@@ -270,6 +282,13 @@ public:
         CommandListCommand* ic = inner.get();
         cost = g_command_observer.CostKind(ic);
         is_run = dynamic_cast<RunExplicitCommandList*>(ic) != nullptr;
+        if (const RunExplicitCommandList* e = dynamic_cast<const RunExplicitCommandList*>(ic)) {
+            if (e->command_list_section &&
+                ContainsI(e->command_list_section->command_list.ini_section, L"mergeskeleton"))
+                is_skel_merge = true;
+        } else if (const RunLinkedCommandList* r = dynamic_cast<const RunLinkedCommandList*>(ic)) {
+            if (r->link && ContainsI(r->link->ini_section, L"skeletonmerger")) is_skel_merge = true;
+        }
         if (dynamic_cast<IfCommand*>(ic))
             own_run = OwnRunKind::If;
         else if (typeid(*ic) == typeid(VariableAssignment) && static_cast<VariableAssignment*>(ic)->var)
@@ -470,6 +489,13 @@ void CommandObserver::SetLoadCopiesNow(bool on)
     t_load_copies_now = on;
 }
 
+bool CommandObserver::SetSuppressSkelMerge(bool on)
+{
+    const bool prev = t_suppress_skel_merge;
+    t_suppress_skel_merge = on;
+    return prev;
+}
+
 CommandObserver::CmdCost* CommandObserver::CostKind(CommandListCommand* c)
 {
     const std::string name = CostKindName(c);
@@ -596,6 +622,7 @@ bool ObservedCommand::RunOwn(CommandListState* state)
 
 void ObservedCommand::run(CommandListState* state)
 {
+    if (is_skel_merge && t_suppress_skel_merge) return;
     if (own_run != OwnRunKind::None && !g_prof_enabled && !t_observer && TheirHooksIdle()) {
         const wchar_t* outer = t_cur_ini_line;
         t_cur_ini_line = ini_line.c_str();

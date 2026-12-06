@@ -259,6 +259,20 @@ private:
     void* swapped_ = nullptr;
 };
 
+// Suppresses skeleton-merge dispatches and preserves merge-gate vars ($merge_status_id* / $state_id*)
+// while CastModShadows runs all components inside one depth draw carrying a single component's bone CB.
+class ShadowNoMergeScope {
+public:
+    explicit ShadowNoMergeScope(const wchar_t* ns);
+    ~ShadowNoMergeScope();
+    ShadowNoMergeScope(const ShadowNoMergeScope&) = delete;
+    ShadowNoMergeScope& operator=(const ShadowNoMergeScope&) = delete;
+
+private:
+    void* state_ = nullptr;
+    bool prev_suppress_ = false;
+};
+
 unsigned GameConstantBufferHash(unsigned dx11_byte_width);
 
 unsigned Crc32c(unsigned seed, const void* data, size_t n);

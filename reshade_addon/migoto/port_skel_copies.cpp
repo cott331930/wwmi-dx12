@@ -3,8 +3,11 @@
 #include "globals.h"
 #include "IniHandler.h"
 #include "CommandList.h"
+#include "command_observer.h"
 #include "selection_watch.h"
 #include "../core/log.h"
+
+#include <algorithm>
 
 #include <iterator>
 #include <memory>
@@ -46,6 +49,13 @@ struct Swapped {
     std::wstring ns;
     unsigned copy = 0;
     std::vector<char> res;
+};
+
+struct ShadowNoMergeState {
+    std::unique_lock<std::recursive_mutex> lock;
+    std::wstring ns;
+    std::vector<float> vars;
+    unsigned gen = 0;
 };
 
 std::unordered_map<std::wstring, Skel> g_skels;
@@ -199,6 +209,51 @@ SkelCopyScope::~SkelCopyScope()
         ExchangeVars(s, c);
     }
     delete w;
+}
+
+ShadowNoMergeScope::ShadowNoMergeScope(const wchar_t* ns)
+{
+    prev_suppress_ = MigotoPort::g_command_observer.SetSuppressSkelMerge(true);
+    if (!ns || !*ns) return;
+    auto* st = new ShadowNoMergeState{ std::unique_lock<std::recursive_mutex>(EngineLock()), Lower(ns), {}, 0 };
+    if (!g_loaded) {
+        delete st;
+        return;
+    }
+    ForgetOnReload();
+    Skel& s = SkelOf(ns);
+    if (s.vars.empty()) {
+        delete st;
+        return;
+    }
+    st->gen = g_generation;
+    st->vars.resize(s.vars.size());
+    for (size_t i = 0; i < s.vars.size(); ++i) st->vars[i] = s.vars[i]->fval;
+    state_ = st;
+}
+
+ShadowNoMergeScope::~ShadowNoMergeScope()
+{
+    if (auto* st = static_cast<ShadowNoMergeState*>(state_)) {
+        if (g_skels_gen == g_generation && st->gen == g_generation) {
+            auto it = g_skels.find(st->ns);
+            if (it != g_skels.end()) {
+                Skel& s = it->second;
+                bool watched_changed = false;
+                const size_t n = (std::min)(s.vars.size(), st->vars.size());
+                for (size_t i = 0; i < n; ++i) {
+                    float& live = s.vars[i]->fval;
+                    if (memcmp(&live, &st->vars[i], sizeof live) != 0 &&
+                        MigotoPort::g_selection_watch.VarWatched(&live))
+                        watched_changed = true;
+                    live = st->vars[i];
+                }
+                if (watched_changed) MigotoPort::g_selection_watch.BumpInputs();
+            }
+        }
+        delete st;
+    }
+    MigotoPort::g_command_observer.SetSuppressSkelMerge(prev_suppress_);
 }
 
 void RunSkelCopyUpdates()

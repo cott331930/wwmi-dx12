@@ -676,8 +676,12 @@ bool DrawComponent(DrawContext& ctx, int dm, const WwmiMod::Component* wc)
             t_trace_binds = true;
         }
 #endif
-        ran = PortRunSection(fq, run.hk, da.index_count, da.first_index, da.first_instance,
-            g_command_lists.Gfx(cmd_list).gfx_pso, skip_orig);
+        {
+            std::optional<PortApi::ShadowNoMergeScope> no_merge;
+            if (ctx.claim.full_shadow) no_merge.emplace(uns.c_str());
+            ran = PortRunSection(fq, run.hk, da.index_count, da.first_index, da.first_instance,
+                g_command_lists.Gfx(cmd_list).gfx_pso, skip_orig);
+        }
         t_trace_binds = false;
     }
     for (unsigned r = 0; r < kSectionTexRegs; ++r)

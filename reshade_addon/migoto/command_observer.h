@@ -72,6 +72,9 @@ public:
     CustomResource* ThisLoading() const;
     // While set on this thread, a copy from a file into a mod resource loads the file on the spot.
     void SetLoadCopiesNow(bool on);
+    // While set on this thread, CommandListMergeSkeleton and CustomShader\...\SkeletonMerger are skipped.
+    // Returns the previous value.
+    bool SetSuppressSkelMerge(bool on);
 
     CmdCost* CostKind(CommandListCommand* c);
     void CostEnd(CmdCost& c, int64_t t0, uint64_t saved);
