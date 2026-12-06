@@ -35,6 +35,8 @@ struct DrawClaim {
     bool full_shadow = false; // a recognised character depth pass: the mod components are cast into it
     uint64_t shadow_dsv = 0; // which shadow map it casts into
     uint32_t shadow_pass = 0; // render-pass instance (CmdRT::pass_gen) -- distinguishes reuse of one target
+    int shadow_mod = -1; // mod that owns the recognised depth draw
+    uint32_t shadow_ib = 0; // shared actor IB hash (groups body + face mods on one character)
 };
 
 struct BoneRoots {

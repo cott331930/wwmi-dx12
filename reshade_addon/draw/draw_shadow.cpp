@@ -24,9 +24,11 @@ struct ShadowTarget {
     float vy;
     float vw;
     float vh;
+    uint64_t actor;
     bool Same(const ShadowTarget& t) const
     {
-        return t.dsv == dsv && t.pass == pass && t.vx == vx && t.vy == vy && t.vw == vw && t.vh == vh;
+        return t.dsv == dsv && t.pass == pass && t.vx == vx && t.vy == vy && t.vw == vw && t.vh == vh &&
+            t.actor == actor;
     }
 };
 
@@ -42,9 +44,13 @@ public:
     bool WatchFresh(uint64_t key); // SHADOWDRAW: a (target, outcome) not logged in the last 120 frames
 
 private:
+    struct Entry {
+        ShadowTarget target;
+        uint32_t frame;
+        bool replaced;
+    };
     std::mutex mutex_;
-    uint32_t frame_ = 0xFFFFFFFFu;
-    std::vector<std::pair<ShadowTarget, bool>> done_; // depth targets handled this frame, and whether replaced
+    std::vector<Entry> done_; // depth targets handled recently, keyed per actor
     std::mutex recog_mutex_;
     uint32_t recog_frame_ = 0xFFFFFFFFu;
     uint32_t recog_frames_ = 0;
@@ -78,24 +84,25 @@ void ShadowCastTracker::Recognised(int stage)
 bool ShadowCastTracker::Claim(const ShadowTarget& t, bool* replaced)
 {
     std::lock_guard l(mutex_);
-    if (frame_ != g_frame_id) {
-        frame_ = g_frame_id;
-        done_.clear();
-    }
-    for (const auto& d : done_)
-        if (d.first.Same(t)) {
-            *replaced = d.second;
+    // pass_gen is monotonic across frames, so prune only stale entries instead of wiping all on frame-id change.
+    done_.erase(std::remove_if(done_.begin(), done_.end(),
+                    [&](const Entry& e) { return (uint32_t)(g_frame_id - e.frame) > 2u; }),
+        done_.end());
+    if (done_.size() > 256) done_.erase(done_.begin(), done_.begin() + (done_.size() / 2));
+    for (const auto& e : done_)
+        if (e.target.Same(t)) {
+            *replaced = e.replaced;
             return false;
         }
-    done_.emplace_back(t, false);
+    done_.push_back(Entry{ t, g_frame_id, false });
     return true;
 }
 
 void ShadowCastTracker::NoteReplaced(const ShadowTarget& t, bool replaced)
 {
     std::lock_guard l(mutex_);
-    for (auto& d : done_)
-        if (d.first.Same(t)) d.second = replaced;
+    for (auto& e : done_)
+        if (e.target.Same(t)) e.replaced = replaced;
 }
 
 bool ShadowCastTracker::WatchFresh(uint64_t key)
@@ -141,10 +148,14 @@ void RecogniseShadowPass(DrawContext& ctx)
             const bool comp_range = shadow_comp >= 0 && Mods().OnScreen(Comps().At(shadow_comp).mod_id) &&
                 Mods().GeomEnabled(Comps().At(shadow_comp).mod_id);
             if (char_mesh && any_mod_onscreen && comp_range) {
+                const MergedComp& sc = Comps().At(shadow_comp);
+                const WwmiMod::Component* swc = Mods().Comp(sc.mod_id, sc.comp_idx);
                 dc.full_shadow = true;
                 t_x23_shadow = 1; // X23: the game-draw table's `shadow` column
                 dc.shadow_dsv = rt.dsv; // which shadow map this pass casts into (per light / per cascade)
                 dc.shadow_pass = rt.pass_gen; // ...and which pass wrote it, in case the target is reused
+                dc.shadow_mod = sc.mod_id;
+                dc.shadow_ib = swc ? swc->ib_hash : 0u;
                 dc.b4_root = b4r;
                 dc.b3_root = -1;
                 g_shadow_casts.Recognised(2); // 2 = fully recognised, this pass will be replaced
@@ -172,7 +183,8 @@ bool CastModShadows(DrawContext& ctx)
     reshade::api::command_list* const cmd_list = ctx.args.cmd_list;
     const DrawClaim& dc = ctx.claim;
     PROF(PROF_DI_ShadowCast); // N mods x N components per depth target, all inside one game draw
-    ShadowTarget target{ dc.shadow_dsv, dc.shadow_pass, 0.0f, 0.0f, 0.0f, 0.0f };
+    const uint64_t actor = dc.shadow_ib ? (uint64_t)dc.shadow_ib : (0x100000000ull | (uint32_t)dc.shadow_mod);
+    ShadowTarget target{ dc.shadow_dsv, dc.shadow_pass, 0.0f, 0.0f, 0.0f, 0.0f, actor };
     {
         auto& gs = g_command_lists.Gfx(cmd_list);
         if (gs.vp_count) {
@@ -188,7 +200,15 @@ bool CastModShadows(DrawContext& ctx)
         t_x23_cast = 1; // X23
         int comp_n = 0;
         int drew_n = 0;
+        auto same_actor = [&](int dm) -> bool {
+            if (dm == dc.shadow_mod) return true;
+            if (!dc.shadow_ib) return false;
+            for (const auto& c : Mods().At(dm).mod.comps)
+                if (c.ib_hash == dc.shadow_ib) return true;
+            return false;
+        };
         for (int dm = 0; dm < (int)Mods().Count(); ++dm) {
+            if (!same_actor(dm)) continue;
             if (!Mods().OnScreen(dm)) continue;
             if (!Mods().GeomEnabled(dm)) continue; // WWMI: disabled mod casts its vanilla shadow, not ours
             for (const auto& c : Mods().At(dm).mod.comps) {
@@ -202,7 +222,8 @@ bool CastModShadows(DrawContext& ctx)
             const uint64_t vkey = ((uint64_t)(uint32_t)target.vx << 32) ^ (uint64_t)(uint32_t)target.vy ^
                 ((uint64_t)(uint32_t)target.vw << 16) ^ (uint64_t)(uint32_t)target.vh;
             if (g_shadow_casts.WatchFresh(
-                    (dc.shadow_dsv ^ ((uint64_t)dc.shadow_pass << 32)) ^ ((uint64_t)(drew_n > 0) << 63) ^ vkey)) {
+                    (dc.shadow_dsv ^ ((uint64_t)dc.shadow_pass << 32)) ^ ((uint64_t)(drew_n > 0) << 63) ^ vkey ^
+                    actor)) {
                 logger::write("SHADOWDRAW dsv=%llx pass=%u vp=[%.0f,%.0f %.0fx%.0f] comps=%d drew=%d "
                               "cb13root=%d cb14root=%d -> %s",
                     (unsigned long long)dc.shadow_dsv, dc.shadow_pass, target.vx, target.vy, target.vw, target.vh,
