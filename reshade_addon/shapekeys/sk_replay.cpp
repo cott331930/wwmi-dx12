@@ -35,7 +35,10 @@ bool ShapekeyReplay::FirstDrawThisFrame(int mod_id, ID3D12Resource* inst, const 
                 else
                     ++it;
         OrdState& s = ord_st_[{ mod_id, inst }];
-        if (s.frame == g_frame_id) {
+        // DrainForDispatchList (t_in_disp_drain) only enters when the game just queued fresh shapekey passes
+        // on this command list. g_frame_id ticks asynchronously on the Present thread, so never skip a fresh
+        // dispatch-close drain just because Present has not incremented g_frame_id yet.
+        if (!t_in_disp_drain && s.frame == g_frame_id) {
             // A later draw of this mod in the same frame: the passes already ran on the first list.
             ++s.draws;
             bool known = false;
