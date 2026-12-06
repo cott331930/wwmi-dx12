@@ -10,6 +10,7 @@ static thread_local unsigned t_sk_cur_u0hash = 0;
 static thread_local int t_sk_cur_owner = -1;
 static thread_local uint64_t t_sk_cur_owner_hash = 0;
 static thread_local ID3D12Resource* t_sk_cur_inst = nullptr;
+static thread_local const void* t_sk_cur_cl = nullptr;
 static thread_local unsigned t_q_count = 0;
 static thread_local uint8_t t_q_reason = 0;
 
@@ -35,10 +36,12 @@ unsigned ShapekeyQueue::TakeOutcome(uint8_t* reason)
     return n;
 }
 
-void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck)
+void ShapekeyQueue::BeginDispatchScope(
+    const void* native_cl, uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck)
 {
     t_q_count = 0;
     t_q_reason = ck.shapekey ? 3u : 1u;
+    t_sk_cur_cl = native_cl;
     t_sk_cur_cs = (unsigned long long)cs_hash;
     t_sk_cur_tgy = group_count_y;
     t_sk_cur_u0hash = ck.desc;
@@ -52,12 +55,19 @@ void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y,
                 if (oc.post || oc.kind != PortApi::ObservedCommand::Kind::RunList || !oc.run_explicit) return;
                 std::wstring owner = oc.run_target ? oc.run_target : std::wstring();
                 ShapekeyQueue& q = g_sk_queue;
+                const unsigned cur_gen = PortApi::LoadGeneration();
                 std::lock_guard<std::mutex> l(q.pending_mutex_);
+                // Drop stale entries from a previous ini load before dereferencing any e.list in ListNests.
+                q.pending_.erase(
+                    std::remove_if(q.pending_.begin(), q.pending_.end(),
+                        [cur_gen](const SkPendingList& e) { return e.gen != cur_gen; }),
+                    q.pending_.end());
                 const unsigned cur_tgy = t_sk_cur_tgy;
                 ID3D12Resource* const cur_inst = t_sk_cur_inst;
                 for (const auto& e : q.pending_)
                     if (e.list == oc.run_explicit && e.tgy == cur_tgy && e.inst == cur_inst) {
                         if (!t_q_count) t_q_reason = 4;
+                        q.pending_count_.store(q.pending_.size(), std::memory_order_relaxed);
                         return;
                     } // already queued
                 {
@@ -71,11 +81,13 @@ void ShapekeyQueue::BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y,
                                           "same owner (mod %d) reaches it, so it runs through that one at the drain",
                                 oc.run_explicit, e.list, cur_owner);
                         }
+                        q.pending_count_.store(q.pending_.size(), std::memory_order_relaxed);
                         return;
                     }
                 }
                 q.pending_.push_back(SkPendingList{ std::move(owner), oc.run_explicit, t_sk_cur_cs, t_sk_cur_u0hash,
-                    t_sk_cur_tgy, t_sk_cur_owner_hash, cur_inst });
+                    t_sk_cur_tgy, t_sk_cur_owner_hash, cur_inst, t_sk_cur_cl, cur_gen });
+                q.pending_count_.store(q.pending_.size(), std::memory_order_relaxed);
                 ++t_q_count;
                 t_q_reason = 0; // 0 = queued, which is the success case
             },
@@ -101,10 +113,12 @@ std::vector<SkPendingList> ShapekeyQueue::TakeOwnLists(const std::wstring& ns, i
         return k.find(n) != std::wstring::npos;
     };
     const uint64_t own_hash = (mod_id >= 0 && mod_id < (int)Mods().Count()) ? Mods().At(mod_id).ns_hash : 0;
+    const unsigned cur_gen = PortApi::LoadGeneration();
     std::lock_guard<std::mutex> l(pending_mutex_);
     dr.pending_in = (unsigned)pending_.size(); // the queue's depth BEFORE we filter it
     std::vector<SkPendingList> keep;
     for (auto& e : pending_) {
+        if (e.gen != cur_gen) continue; // stale ExplicitCommandListSection* from before ReloadConfig
         bool mine;
         if (e.owner_ns_hash) {
             mine = (e.owner_ns_hash == own_hash);
@@ -127,7 +141,27 @@ std::vector<SkPendingList> ShapekeyQueue::TakeOwnLists(const std::wstring& ns, i
     }
     left_for_others = keep.size();
     pending_.swap(keep); // whatever we did not claim stays queued for its owner
+    pending_count_.store(pending_.size(), std::memory_order_relaxed);
     return lists;
+}
+
+std::vector<std::pair<uint64_t, ID3D12Resource*>> ShapekeyQueue::PendingOwnersForList(const void* native_cl)
+{
+    std::vector<std::pair<uint64_t, ID3D12Resource*>> out;
+    if (!native_cl) return out;
+    const unsigned cur_gen = PortApi::LoadGeneration();
+    std::lock_guard<std::mutex> l(pending_mutex_);
+    for (const auto& e : pending_) {
+        if (e.gen != cur_gen || e.disp_cl != native_cl || !e.owner_ns_hash || !e.inst) continue;
+        bool dup = false;
+        for (const auto& k : out)
+            if (k.first == e.owner_ns_hash && k.second == e.inst) {
+                dup = true;
+                break;
+            }
+        if (!dup) out.emplace_back(e.owner_ns_hash, e.inst);
+    }
+    return out;
 }
 
 void ShapekeyQueue::ForgetFor(ID3D12Resource* dead)
@@ -136,6 +170,7 @@ void ShapekeyQueue::ForgetFor(ID3D12Resource* dead)
     pending_.erase(
         std::remove_if(pending_.begin(), pending_.end(), [dead](const SkPendingList& e) { return e.inst == dead; }),
         pending_.end());
+    pending_count_.store(pending_.size(), std::memory_order_relaxed);
 }
 
 void SkNoteDispatchList(const void* native_cl, uint32_t frame)
@@ -143,9 +178,9 @@ void SkNoteDispatchList(const void* native_cl, uint32_t frame)
     g_sk_queue.NoteDispatchList(native_cl, frame);
 }
 
-void SkBeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck)
+void SkBeginDispatchScope(const void* native_cl, uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck)
 {
-    g_sk_queue.BeginDispatchScope(cs_hash, group_count_y, ck);
+    g_sk_queue.BeginDispatchScope(native_cl, cs_hash, group_count_y, ck);
 }
 
 void SkEndDispatchScope(bool shapekey)

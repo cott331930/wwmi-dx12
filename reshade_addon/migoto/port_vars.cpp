@@ -294,7 +294,15 @@ void DeferTexture(CustomResource* r)
 bool DeferredPending(CustomResource* r)
 {
     std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
-    return r && g_deferred_pending.count(r) != 0;
+    if (!r) return false;
+    auto it = g_deferred_pending.find(r);
+    return it != g_deferred_pending.end() && it->second == g_generation;
+}
+
+void ClearDeferredPending()
+{
+    std::lock_guard<std::recursive_mutex> engine_lk(EngineLock());
+    g_deferred_pending.clear();
 }
 
 ID3D12Resource* LoadedSelection(const void* custom, unsigned gen, bool* gone)
@@ -305,7 +313,10 @@ ID3D12Resource* LoadedSelection(const void* custom, unsigned gen, bool* gone)
     if (!g_loaded || gen != g_generation) return nullptr;
     CustomResource* r = const_cast<CustomResource*>(static_cast<const CustomResource*>(custom));
     if (!r->resource) {
-        if (gone) *gone = g_deferred_pending.count(r) == 0;
+        if (gone) {
+            auto it = g_deferred_pending.find(r);
+            *gone = (it == g_deferred_pending.end() || it->second != g_generation);
+        }
         return nullptr;
     }
     MigotoPort::WrapResource* wr = MigotoPort::AsWrapResource(r->resource);

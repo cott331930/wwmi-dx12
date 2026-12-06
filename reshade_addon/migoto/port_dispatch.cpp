@@ -136,6 +136,7 @@ struct PendingPost {
     CommandList* list;
     DrawCallInfo ci; // by value: theirs passes the same call_info to both phases, and the caller's
     // DrawCallInfo is a stack local that is gone by the time After* runs.
+    unsigned gen = 0; // g_generation when queued; stale entries after ReloadConfig must not be dereferenced
 };
 thread_local std::vector<PendingPost> t_pending_post;
 thread_local std::vector<PendingPost> t_late_post;
@@ -159,7 +160,7 @@ void QueuePost(CommandList* list, const DrawCallInfo& ci)
                 queue.size());
         }
     }
-    queue.push_back({ list, ci });
+    queue.push_back({ list, ci, g_generation });
 }
 
 } // namespace
@@ -183,10 +184,13 @@ void RunPendingPost()
     run.swap(t_pending_post);
     run.insert(run.end(), t_late_post.begin(), t_late_post.end());
     t_late_post.clear();
-    for (PendingPost& p : run) RunList(p.list, &p.ci, true);
+    for (PendingPost& p : run) {
+        if (p.gen != g_generation) continue; // section destroyed by ReloadConfig while the draw ran
+        RunList(p.list, &p.ci, true);
+    }
 }
 
-void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw)
+void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw, unsigned gen)
 {
     std::unique_lock<std::recursive_mutex> engine_lk(EngineLock(), std::defer_lock);
     {
@@ -194,6 +198,7 @@ void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw)
         engine_lk.lock();
     }
     if (!g_loaded || !explicit_section) return;
+    if (gen != 0 && gen != g_generation) return; // ExplicitCommandListSection was freed by ReloadConfig
     ExplicitCommandListSection* s = (ExplicitCommandListSection*)explicit_section;
     DrawCallInfo ci = ToCallInfo(draw);
     RunList(&s->command_list, &ci, false);

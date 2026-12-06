@@ -439,6 +439,12 @@ static void BindRelocatedBuffers(ComponentRun& run, ID3D12Resource* sk_inst)
             }
             continue;
         }
+#ifdef WWMI_DEBUG
+        if (q == 6 && g_sk_toggles.dbg_skip_vb6_bind) {
+            v6 = 0;
+            continue;
+        }
+#endif
         const bool xin = xit_in(rb.res, D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
         D3D12_VERTEX_BUFFER_VIEW nv{ rb.va, (UINT)rb.bytes, gstr[q] };
         d3d12_cl->IASetVertexBuffers(q, 1, &nv);

@@ -61,12 +61,13 @@ bool SkChainWroteU0Recently(ID3D12Resource* res, uint32_t frame);
 
 // The dispatch scope, called by the generic compute hook around each dispatch (sk_queue.cpp).
 void SkNoteDispatchList(const void* native_cl, uint32_t frame);
-void SkBeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck);
+void SkBeginDispatchScope(const void* native_cl, uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck);
 void SkEndDispatchScope(bool shapekey);
 unsigned SkTakeQueueOutcome(uint8_t* reason);
 
 // The mod's queued lists replayed on its instance's first draw of the frame (sk_replay.cpp).
 void RunShapeKeyPasses(const std::wstring& ns, int mod_id, ID3D12Resource* inst, reshade::api::command_list* cmd_list);
+void SkDrainOnDispatchClose(reshade::api::command_list* cmd_list);
 void SkNoteDrawVbs(int mod, ID3D12Resource* const* res, unsigned n); // the draw names the instance
 
 // Resource lifetime: a destroyed resource must not survive in the chain's snapshots or its queue.

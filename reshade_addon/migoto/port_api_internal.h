@@ -44,6 +44,8 @@ void LoadDeferredNow(CustomResource* r);
 void DeferTexture(CustomResource* r);
 // ... and whether the background loader still has it.
 bool DeferredPending(CustomResource* r);
+// Drop stale deferred-texture entries when ReloadConfig destroys old CustomResource objects.
+void ClearDeferredPending();
 
 // [Filter] matching (port_publish.cpp): this thread's game draw, and the add-on's dHash of a game texture's mip.
 unsigned CallNumber();

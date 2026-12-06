@@ -301,7 +301,7 @@ struct ObservedCommand {
 };
 void SetTypedObserver(void (*fn)(const ObservedCommand&, void* user), void* user);
 
-void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw);
+void RunResolvedCommandList(const void* explicit_section, DrawInfo* draw, unsigned gen = 0);
 
 ID3D12Resource* SelectTextureOverride(uint32_t texture_hash, bool* cacheable = nullptr);
 ID3D12Resource* SelectTextureOverrideNs(uint32_t texture_hash, const wchar_t* ns, bool* cacheable = nullptr);

@@ -42,7 +42,8 @@ DispatchVerdict RunDispatchOverrides(const DispatchArgs& da, SkU0Ident& ck)
 
         if (ck.shapekey) SkNoteDispatchList((const void*)cmd_list->get_native(), g_frame_id);
 
-        SkBeginDispatchScope(cs_hash, group_count_y, ck);
+        SkBeginDispatchScope(
+            reinterpret_cast<const void*>(cmd_list->get_native()), cs_hash, group_count_y, ck);
         if (RunShaderOverrides(cs_hash, &ddi, cmd_list)) skip_dispatch = true;
         if (ck.shapekey) {
             std::shared_ptr<const std::vector<CsTrig>> cs_trigs_snap;

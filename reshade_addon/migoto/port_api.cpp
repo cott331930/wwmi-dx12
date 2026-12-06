@@ -339,6 +339,7 @@ static void FrameDriverConfig()
         BumpGeneration();
         g_step_inputs_taken = false;
         MigotoPort::g_selection_watch.Clear();
+        ClearDeferredPending();
         NotifyParse(parse_start);
     }
 
@@ -357,6 +358,7 @@ static void FrameDriverConfig()
         RebuildParseSnapshots(); // THE PARSE THAT ACTUALLY LOADS THE MODS.
         BumpGeneration();
         MigotoPort::g_selection_watch.Clear();
+        ClearDeferredPending();
         NotifyParse(parse_start);
     }
 }

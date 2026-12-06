@@ -17,11 +17,20 @@ struct ShapekeyToggles {
     bool publish_shader_state = true;
     bool shader_hash_alias = true;
     bool game_batches = true; // A22: a mod's DX11 batch numbers answered with the game's (sk_batch_fix.h)
+    bool drain_on_dispatch_close = true; // I4: drain shapekeys on the dispatch list before Close()
+#ifdef WWMI_DEBUG
+    bool dbg_skip_vb6_bind = false; // I20: keep I1 running, skip IASetVertexBuffers(6)
+    bool dbg_skip_run_lists = false; // I21: keep u0/u1 clear + RepublishBindings, skip RunLists
+    bool dbg_skip_last_pass = false; // I22: run passes 1-4, skip Pass 5 (Multiplier)
+    bool dbg_only_last_pass = false; // I23: skip passes 1-4, run ONLY Pass 5 (Multiplier)
+#endif
 };
 extern ShapekeyToggles g_sk_toggles;
 
 struct ShapekeyStats {
     std::atomic<unsigned> clear_cancelled{ 0 }; // clears cancelled so far (overlay I18)
+    std::atomic<unsigned> disp_drains{ 0 }; // drains completed on dispatch list Close() (I4)
+    std::atomic<unsigned> draw_drains{ 0 }; // drains completed inside DrawComponent (fallback)
     // The claim gate (CLAIMGATE) and the u0 table source (U0TABLE), counted under g_debug.
     std::atomic<unsigned> claim_ok{ 0 }; // exactly one on-screen mod declared this buffer
     std::atomic<unsigned> claim_nodecl{ 0 }; // no shapekey CALLBACK section declares this hash

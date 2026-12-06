@@ -72,6 +72,7 @@ void ShapekeyStore::SweepGraveLocked()
     reshade::api::device* dev = g_addon.reshade_device;
     for (size_t k = 0; k < grave_.size();) {
         if (GpuPassed(grave_[k].second)) {
+            MigotoPort::DisownBuffer(grave_[k].first);
             if (dev)
                 dev->destroy_resource(resource{ reinterpret_cast<uint64_t>(grave_[k].first) });
             else
@@ -297,6 +298,7 @@ void ShapekeyStore::SnapshotCb0(reshade::api::command_list* cmd_list, const std:
             return;
         }
         snap = reinterpret_cast<ID3D12Resource*>(sh.handle);
+        MigotoPort::OwnBuffer(snap);
         DevName(snap, L"wwmi cb snapshot");
         VramLedger::Track(snap, VramKind::ConstantCopy);
         const uint64_t snap_gpu_va = snap->GetGPUVirtualAddress();
@@ -314,6 +316,8 @@ void ShapekeyStore::SnapshotCb0(reshade::api::command_list* cmd_list, const std:
 
     const resource snap_h{ reinterpret_cast<uint64_t>(snap) };
     const resource src_h{ reinterpret_cast<uint64_t>(src) };
+    MigotoPort::OwnedTransition(
+        reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native()), snap, D3D12_RESOURCE_STATE_COPY_DEST);
     cmd_list->copy_buffer_region(src_h, off, snap_h, 0, bytes);
     ProfGpuWork(PGW_SkCopy, bytes);
     RemovalPin::Ours(reinterpret_cast<const void*>(cmd_list->get_native()), "sk-snap");

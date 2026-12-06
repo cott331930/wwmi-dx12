@@ -203,6 +203,7 @@ void on_close_command_list(command_list* cmd_list)
     PROF(PROF_CmdClose);
     HotPath::OnClose(cmd_list);
     if (!cmd_list) return;
+    SkDrainOnDispatchClose(cmd_list);
     auto* nl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
     MigotoPort::ListBuffersToCommon(nl);
     RemovalPin::OnClose(nl);

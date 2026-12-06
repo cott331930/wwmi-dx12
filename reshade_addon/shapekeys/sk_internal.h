@@ -130,6 +130,8 @@ struct SkPendingList {
     unsigned tgy; // the game's thread_group_count_y there -- the batch selector
     uint64_t owner_ns_hash;
     ID3D12Resource* inst; // SkU0Ident::inst of that dispatch; nullptr = it published nothing
+    const void* disp_cl = nullptr;
+    unsigned gen = 0; // PortApi::LoadGeneration() when queued; guards list pointer across ReloadConfig
 };
 
 // The lists a game dispatch's `run =` queued, tagged with that dispatch, and the dispatch list of each frame.
@@ -138,9 +140,11 @@ public:
     void NoteDispatchList(const void* native_cl, uint32_t frame);
     // The dispatch list recorded FOR THAT EXACT FRAME, or nullptr when none was seen.
     const void* DispListForFrame(uint32_t f) const;
-    void BeginDispatchScope(uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck);
+    void BeginDispatchScope(const void* native_cl, uint64_t cs_hash, uint32_t group_count_y, const SkU0Ident& ck);
     void EndDispatchScope(bool shapekey); // only clears the observer Begin installed
     unsigned TakeOutcome(uint8_t* reason);
+    bool HasPending() const { return pending_count_.load(std::memory_order_relaxed) != 0; }
+    std::vector<std::pair<uint64_t, ID3D12Resource*>> PendingOwnersForList(const void* native_cl);
     // This mod instance's queued lists, taken out of the queue (the rest stay for their owners).
     std::vector<SkPendingList> TakeOwnLists(const std::wstring& ns, int mod_id, ID3D12Resource* inst,
         MorphDump::DrainRecord& dr, size_t& left_for_others, size_t& dropped_unowned, size_t& other_inst_lists,
@@ -155,6 +159,7 @@ private:
     };
     std::mutex pending_mutex_;
     std::vector<SkPendingList> pending_;
+    std::atomic<size_t> pending_count_{ 0 };
     DispAnchor disp_[2];
 };
 extern ShapekeyQueue g_sk_queue;
@@ -245,6 +250,7 @@ public:
           identity_(identity)
     {}
     void RunPasses(const std::wstring& ns, int mod_id, ID3D12Resource* inst, reshade::api::command_list* cmd_list);
+    void DrainForDispatchList(reshade::api::command_list* cmd_list);
 
 private:
     struct OrdState {

@@ -1,11 +1,16 @@
 // The replay: one mod instance's queued lists, run on its first draw of the frame. See sk_internal.h.
 #include "sk_internal.h"
+#include "../draw/draw_toggles.h"
+#include "../hooks/command_list_registry.h"
 #include "../mods/mod_set.h"
+#include "../instrumentation/gpu_timer.h"
 #include "../instrumentation/sk_ring.h"
 #include "../instrumentation/morph_dump.h"
 #include "../instrumentation/profiler.h"
 
 ShapekeyReplay g_sk_replay(g_sk_store, g_sk_queue, g_sk_identity);
+
+static thread_local bool t_in_disp_drain = false;
 
 static int SkInstDiagKey(int mod_id, ID3D12Resource* inst)
 {
@@ -265,6 +270,10 @@ void ShapekeyReplay::RunLists(const std::wstring& ns, ID3D12Resource* inst, int 
     {
         PROF(PROF_SK_Lists); // the four passes themselves; IssueDispatch nests inside this
         for (size_t i = 0; i < lists.size(); ++i) {
+#ifdef WWMI_DEBUG
+            if (g_sk_toggles.dbg_skip_last_pass && i + 1 == lists.size()) continue;
+            if (g_sk_toggles.dbg_only_last_pass && i + 1 != lists.size()) continue;
+#endif
             ++dr.ran;
             /* Stamp the capture with WHICH game dispatch queued this pass, before it issues. */
             MigotoPort::SkCapSetCaller(ns.c_str(), lists[i].cs, lists[i].tgy, mod_id);
@@ -310,7 +319,7 @@ void ShapekeyReplay::RunLists(const std::wstring& ns, ID3D12Resource* inst, int 
                 const bool have_batch = g_sk_toggles.game_batches &&
                     store_.GetGameBatch(ns, inst, lists[i].cs, lists[i].tgy, &game_batch);
                 const SkBatchPass batch_pass(have_batch ? &game_batch : nullptr, lists[i].tgy, ns);
-                PortApi::RunResolvedCommandList(lists[i].list, &di);
+                PortApi::RunResolvedCommandList(lists[i].list, &di, lists[i].gen);
             }
             uint32_t em_x = 0;
             uint32_t em_y = 0;
@@ -482,24 +491,100 @@ void ShapekeyReplay::RunPasses(
         MorphDump::RecordDrain(dr);
         return;
     }
+    if (t_in_disp_drain)
+        g_sk_stats.disp_drains.fetch_add(1, std::memory_order_relaxed);
+    else
+        g_sk_stats.draw_drains.fetch_add(1, std::memory_order_relaxed);
 
     if (g_sk_toggles.u0_clear)
         dr.u0_clear = store_.ZeroBinding(ns, inst, TargetClass::UnorderedAccessView, 0, cmd_list, "U0CLEAR");
     if (g_sk_toggles.u1_clear)
         dr.u1_clear = store_.ZeroBinding(ns, inst, TargetClass::UnorderedAccessView, 1, cmd_list, "U1CLEAR");
 
-    OwnBufFallback(ns, mod_id, lists.front().u0hash, u0_res, u0_bytes);
+    {
+        // Hold EngineLock across the entire pass sequence so concurrent threads cannot clobber global
+        // PipeState or WWMIv1 globals mid-chain, and ReloadConfig cannot free queued lists mid-drain.
+        PortApi::EngineScope engine;
+        const unsigned cur_gen = PortApi::LoadGeneration();
+        const bool gen_ok = std::all_of(
+            lists.begin(), lists.end(), [cur_gen](const SkPendingList& e) { return e.gen == cur_gen; });
+        if (gen_ok) {
+            OwnBufFallback(ns, mod_id, lists.front().u0hash, u0_res, u0_bytes);
 
-    RepublishBindings(ns, inst, mod_id, u0_res, u0_bytes);
+            RepublishBindings(ns, inst, mod_id, u0_res, u0_bytes);
 
-    ReplayComputeState(ns, inst, mod_id);
+            ReplayComputeState(ns, inst, mod_id);
 
-    RunLists(ns, inst, mod_id, cmd_list, lists, dr, u0_res, u0_bytes);
+#ifdef WWMI_DEBUG
+            if (!g_sk_toggles.dbg_skip_run_lists)
+#endif
+                RunLists(ns, inst, mod_id, cmd_list, lists, dr, u0_res, u0_bytes);
+
+            PortApi::RunPendingPost();
+        }
+    }
 
     ReportDrain(ns, mod_id, lists, dr, left_for_others, dropped_unowned, u0_res, u0_bytes);
+}
+
+void ShapekeyReplay::DrainForDispatchList(reshade::api::command_list* cmd_list)
+{
+    if (!cmd_list || !g_sk_toggles.drain_on_dispatch_close || !g_draw_toggles.sk_run_passes ||
+        !g_sk_toggles.cb0_snapshot)
+        return;
+    if (g_addon.disabled.load(std::memory_order_relaxed) || !queue_.HasPending()) return;
+    if (g_command_lists.Bypassed(cmd_list)) return;
+    auto* nl = reinterpret_cast<ID3D12GraphicsCommandList*>(cmd_list->get_native());
+    if (!nl || nl->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) return;
+    auto owners = queue_.PendingOwnersForList(nl);
+    if (owners.empty()) return;
+
+    ModSetScope set_scope(cmd_list);
+    std::vector<std::pair<int, ID3D12Resource*>> targets;
+    targets.reserve(owners.size());
+    for (const auto& [ns_hash, inst] : owners) {
+        const int mod_id = Mods().IdOfNsHash(ns_hash);
+        if (mod_id < 0 || mod_id >= (int)Mods().Count()) continue;
+        const std::wstring& ns = Mods().At(mod_id).wcl_ns;
+        if (ns.empty()) continue;
+        SkBufferBinding b0{};
+        if (!store_.GetBinding(ns, inst, TargetClass::UnorderedAccessView, 0, &b0) || !b0.res ||
+            !MigotoPort::OwnedBuffer(b0.res))
+            continue;
+        SkBufferBinding b1{};
+        if (store_.GetBinding(ns, inst, TargetClass::UnorderedAccessView, 1, &b1) && b1.res &&
+            !MigotoPort::OwnedBuffer(b1.res))
+            continue;
+        targets.emplace_back(mod_id, inst);
+    }
+    if (targets.empty()) return;
+
+    PortApi::EngineScope engine;
+    PortApi::DrawListScope list(nl, nullptr, nullptr, nullptr, nullptr);
+    {
+        GpuBracket _gt(nl, GT_ShapeKeys);
+        for (const auto& [mod_id, inst] : targets) {
+            const std::wstring& ns = Mods().At(mod_id).wcl_ns;
+            if (logger::enabled(1) && DiagOnce("SKDRAIN-DISP", mod_id))
+                logger::write("SKDRAIN-DISP mod=%d ns='%ls' inst=%p cl=%p: draining shapekey passes on "
+                              "the dispatch list before Close()",
+                    mod_id, ns.c_str(), (void*)inst, (void*)nl);
+            t_in_disp_drain = true;
+            RunPasses(ns, mod_id, inst, cmd_list);
+            t_in_disp_drain = false;
+        }
+    }
+    PortApi::RunPendingPost();
+    MigotoPort::TakeHeapsChanged();
+    MigotoPort::g_touched_root_sig = false;
 }
 
 void RunShapeKeyPasses(const std::wstring& ns, int mod_id, ID3D12Resource* inst, reshade::api::command_list* cmd_list)
 {
     g_sk_replay.RunPasses(ns, mod_id, inst, cmd_list);
+}
+
+void SkDrainOnDispatchClose(reshade::api::command_list* cmd_list)
+{
+    g_sk_replay.DrainForDispatchList(cmd_list);
 }

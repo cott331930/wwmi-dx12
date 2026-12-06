@@ -24,6 +24,14 @@ void DrawShapekeyPanel()
     ImGui::TextDisabled("  the maps are keyed on the POINTER and Windows recycles addresses");
     NCheckbox("I3", "Freeze shapekeys: zero the deltas before the Applier (g_sk_freeze)", &g_sk_toggles.freeze);
     ImGui::TextDisabled("  the morph blocker -- unlike I1 OFF, it does not explode anyone");
+    NCheckbox("I4", "Drain shapekeys on dispatch list close before GBuffer (g_sk_drain_on_dispatch_close)",
+        &g_sk_toggles.drain_on_dispatch_close);
+    ImGui::TextDisabled("  drains: on-dispatch-close=%u  in-draw=%u",
+        g_sk_stats.disp_drains.load(), g_sk_stats.draw_drains.load());
+    NCheckbox("I20", "[DBG] Skip vb6 substitution (keep I1 running)", &g_sk_toggles.dbg_skip_vb6_bind);
+    NCheckbox("I21", "[DBG] Skip all 5 shapekey dispatches (keep u0/u1 clear + republish)", &g_sk_toggles.dbg_skip_run_lists);
+    NCheckbox("I22", "[DBG] Skip Pass 5 Multiplier only (run passes 1-4)", &g_sk_toggles.dbg_skip_last_pass);
+    NCheckbox("I23", "[DBG] Run ONLY Pass 5 Multiplier (skip passes 1-4)", &g_sk_toggles.dbg_only_last_pass);
     NCheckbox("I5", "Health heartbeat every 600 frames (g_health_heartbeat)", &g_present_toggles.health_heartbeat);
     {
         static char s_hex[19] = "";
