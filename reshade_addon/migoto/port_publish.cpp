@@ -546,6 +546,12 @@ ID3D11ShaderResourceView* PublishedTextureView(int si, unsigned slot)
     return (ID3D11ShaderResourceView*)g_gametex_view.Find({ si, slot });
 }
 
+ID3D11ShaderResourceView* BoundShaderResourceNoInherit(int si, unsigned slot)
+{
+    if (!g_ctx.GetPassThroughOrigContext1()) return nullptr;
+    return MigotoPort::State().srv[si][slot];
+}
+
 } // namespace
 
 int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned content_hash, unsigned view_format)
@@ -559,21 +565,10 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
 
     int result = kPushTexPublished;
     {
-        ID3D11ShaderResourceView* cur = nullptr;
-        if (ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1()) {
-            switch (stage) {
-            case 'v': octx->VSGetShaderResources(slot, 1, &cur); break;
-            case 'h': octx->HSGetShaderResources(slot, 1, &cur); break;
-            case 'd': octx->DSGetShaderResources(slot, 1, &cur); break;
-            case 'g': octx->GSGetShaderResources(slot, 1, &cur); break;
-            case 'p': octx->PSGetShaderResources(slot, 1, &cur); break;
-            case 'c': octx->CSGetShaderResources(slot, 1, &cur); break;
-            }
-        }
+        ID3D11ShaderResourceView* cur = BoundShaderResourceNoInherit(si, slot);
         if (cur) {
             const bool ours = MigotoPort::AsWrapView(cur) && MigotoPort::AsWrapView(cur)->kind == 't' &&
                 PublishedTextureView(si, slot) == cur;
-            cur->Release();
             if (!ours) result = kPushTexOverMod; // a mod override (or something else) held this slot
         }
     }
@@ -605,22 +600,6 @@ int PushGameTexture(char stage, unsigned slot, ID3D12Resource* res, unsigned con
 namespace {
 SlotWrappers<StageSlot, MigotoPort::WrapBuffer> g_gamebufsrv_res;
 SlotWrappers<StageSlot, MigotoPort::WrapSRV> g_gamebufsrv_view;
-
-ID3D11ShaderResourceView* BoundShaderResource(char stage, unsigned slot)
-{
-    ID3D11ShaderResourceView* cur = nullptr;
-    ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1();
-    if (!octx) return nullptr;
-    switch (stage) {
-    case 'v': octx->VSGetShaderResources(slot, 1, &cur); break;
-    case 'h': octx->HSGetShaderResources(slot, 1, &cur); break;
-    case 'd': octx->DSGetShaderResources(slot, 1, &cur); break;
-    case 'g': octx->GSGetShaderResources(slot, 1, &cur); break;
-    case 'p': octx->PSGetShaderResources(slot, 1, &cur); break;
-    case 'c': octx->CSGetShaderResources(slot, 1, &cur); break;
-    }
-    return cur;
-}
 } // namespace
 
 int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned long long gpu_va, unsigned byte_width)
@@ -629,10 +608,9 @@ int PushGameBufferSrv(char stage, unsigned slot, ID3D12Resource* res, unsigned l
     if (!g_loaded) return kPushTexNotLoaded;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return kPushTexBadSlot;
-    ID3D11ShaderResourceView* cur = BoundShaderResource(stage, slot);
+    ID3D11ShaderResourceView* cur = BoundShaderResourceNoInherit(si, slot);
     const bool held = cur != nullptr;
     const bool ours = held && (ID3D11ShaderResourceView*)g_gamebufsrv_view.Find({ si, slot }) == cur;
-    if (cur) cur->Release();
     ResourceCopyTarget tgt;
     tgt.type = ResourceCopyTargetType::SHADER_RESOURCE;
     tgt.shader_type = (wchar_t)stage;
@@ -671,11 +649,10 @@ bool PipeStateSrvHeld(char stage, unsigned slot)
     if (!g_loaded) return false;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return false;
-    ID3D11ShaderResourceView* cur = BoundShaderResource(stage, slot);
+    ID3D11ShaderResourceView* cur = BoundShaderResourceNoInherit(si, slot);
     if (!cur) return false;
     const bool game = cur == PublishedTextureView(si, slot) ||
         cur == (ID3D11ShaderResourceView*)g_gamebufsrv_view.Find({ si, slot });
-    cur->Release();
     return !game;
 }
 
@@ -760,20 +737,9 @@ void UnpushGameTexture(char stage, unsigned slot)
     if (!g_loaded) return;
     const int si = MigotoPort::StageIndex(stage);
     if (si < 0 || slot >= (unsigned)MigotoPort::kMaxSRV) return;
-    ID3D11DeviceContext1* octx = g_ctx.GetPassThroughOrigContext1();
-    if (!octx) return;
-    ID3D11ShaderResourceView* cur = nullptr;
-    switch (stage) {
-    case 'v': octx->VSGetShaderResources(slot, 1, &cur); break;
-    case 'h': octx->HSGetShaderResources(slot, 1, &cur); break;
-    case 'd': octx->DSGetShaderResources(slot, 1, &cur); break;
-    case 'g': octx->GSGetShaderResources(slot, 1, &cur); break;
-    case 'p': octx->PSGetShaderResources(slot, 1, &cur); break;
-    case 'c': octx->CSGetShaderResources(slot, 1, &cur); break;
-    }
-    const bool ours = cur && PublishedTextureView(si, slot) == cur;
-    if (cur) cur->Release();
-    if (ours) PushGameTexture(stage, slot, nullptr, 0);
+    if (ID3D11ShaderResourceView* cur = BoundShaderResourceNoInherit(si, slot);
+        cur && PublishedTextureView(si, slot) == cur)
+        PushGameTexture(stage, slot, nullptr, 0);
 }
 
 void PushGameDepthTarget(ID3D12Resource* res)

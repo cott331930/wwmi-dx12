@@ -12,6 +12,7 @@
 #include "../addon/settings.h"
 #include "draw_toggles.h"
 #include "../textures/tex_toggles.h"
+#include "../textures/tex_identity.h"
 #include "../textures/mod_texture_store.h"
 #include "../migoto/dx12_pipeline.h"
 #include "../migoto/dx12_wrap.h"
@@ -34,10 +35,10 @@ void SectionPsStamper::ForThisFrame()
 unsigned SectionPsStamper::GameMip(int dm, int comp, unsigned reg, const HeapKey& at)
 {
     ResInfo ri{};
-    if (!g_descriptors.Find(at, ri) || !ri.res) return ModTextureStore::kMipUnknown;
-    const D3D12_RESOURCE_DESC d = ri.res->GetDesc();
-    if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return ModTextureStore::kMipUnknown;
-    const uint64_t side = (std::max)(d.Width, (UINT64)d.Height);
+    if (!g_descriptors.Find(at, ri) || !ri.res || ri.is_buffer) return ModTextureStore::kMipUnknown;
+    TexInfo d{};
+    if (!g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(ri.res), &d) || !d.width) return ModTextureStore::kMipUnknown;
+    const uint64_t side = (std::max)((uint64_t)d.width, (uint64_t)d.height);
     const uint64_t key = (uint64_t)(uint32_t)CompKey(dm, comp) * MigotoPort::kMaxSRV + reg;
     std::unordered_map<uint64_t, uint64_t>& game_side = CurrentSet().State<PerSet>().game_side;
     uint64_t most = 0;

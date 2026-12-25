@@ -36,6 +36,7 @@ struct PsTexture {
     TableStart ts;
     uint32_t offset = 0;
     ResInfo ri;
+    TexInfo dims{};
 };
 
 // Each pixel-shader SRV register of the bound layout that the pipeline reads (with `unread`, the rest too) and
@@ -59,6 +60,8 @@ static bool ForEachPsTexture(command_list* cmd_list, bool unread, const DxilSrvR
         if (!t.ts) continue;
         t.offset = b.offset;
         if (!g_descriptors.Find({ t.ts.heap, t.ts.base + b.offset }, t.ri) || !t.ri.res) continue;
+        if (t.ri.is_buffer) continue;
+        if (!g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(t.ri.res), &t.dims) || t.dims.width == 0) continue;
         fn(t);
     }
     return true;
@@ -224,7 +227,9 @@ uint16_t SectionTexturePublisher::PublishCarried(
         const PsCarry::Slot& s = pc.slot[r];
         const TableStart ts = s.table.handle && s.gen == gen ? TableStartOf(dev, s.table) : TableStart{};
         ResInfo ri;
-        const bool listed = ts && g_descriptors.Find({ ts.heap, ts.base + s.offset }, ri) && ri.res;
+        TexInfo ti{};
+        const bool listed = ts && g_descriptors.Find({ ts.heap, ts.base + s.offset }, ri) && ri.res &&
+            !ri.is_buffer && g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(ri.res), &ti) && ti.width != 0;
         CarriedTexture ct;
         if (listed) {
             const uint32_t resident = g_tex_identity.HashOf(reinterpret_cast<uint64_t>(ri.res));
@@ -276,7 +281,7 @@ uint16_t SectionTexturePublisher::Publish(command_list* cmd_list, int dm, int co
             if (read && resident) {
                 const uint32_t to = g_tex_look.AtPlace(pass, r, resident,
                     PortApi::TextureHashHasSections(resident) ? resident : g_tex_lod.Known(resident));
-                if (to != 0) g_tex_look.LinkAtPlace(resident, to, (uint32_t)ri.res->GetDesc().Format);
+                if (to != 0) g_tex_look.LinkAtPlace(resident, to, t.dims.format);
             }
             const uint32_t hash =
                 !resident || PortApi::TextureHashHasSections(resident) ? resident : g_tex_select.LodTargetOf(resident);
@@ -524,6 +529,6 @@ void SectionTexturePublisher::NoteMeshPlaces(const DrawArgs& da, DrawMesh& mesh)
             }
             const uint32_t to = g_tex_look.AtMeshPlace(
                 place, resident, PortApi::TextureHashHasSections(resident) ? resident : g_tex_lod.Known(resident));
-            if (to != 0) g_tex_look.LinkAtPlace(resident, to, (uint32_t)t.ri.res->GetDesc().Format);
+            if (to != 0) g_tex_look.LinkAtPlace(resident, to, t.dims.format);
         });
 }

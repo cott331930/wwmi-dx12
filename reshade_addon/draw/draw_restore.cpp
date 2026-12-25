@@ -180,7 +180,9 @@ void InheritGameTexture(void* user, char stage, unsigned slot)
     if (!GameShaderReads(cmd_list, stage, slot)) return;
     const CmdGfxRoot& g = g_command_lists.GfxRoot(cmd_list);
     ResInfo ri;
-    if (!GameTableView(cmd_list, g, GameRegister(g, stage, 't', slot), ri) || ri.is_buffer) {
+    TexInfo ti{};
+    if (!GameTableView(cmd_list, g, GameRegister(g, stage, 't', slot), ri) || ri.is_buffer ||
+        !g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(ri.res), &ti) || ti.width == 0) {
         PortApi::UnpushGameTexture(stage, slot);
         return;
     }
