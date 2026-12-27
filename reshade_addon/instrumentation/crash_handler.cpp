@@ -91,109 +91,50 @@ void Write(FILE* f, const char* fmt, ...)
     va_end(ap);
 }
 
-bool IsReadablePtr(uintptr_t addr, size_t bytes)
+void WriteFrame(FILE* f, unsigned i, uintptr_t a)
 {
-    if (!addr || !bytes) return false;
-    if (addr + bytes < addr) return false;
-    MEMORY_BASIC_INFORMATION mbi = {};
-    if (!VirtualQuery(reinterpret_cast<const void*>(addr), &mbi, sizeof(mbi))) return false;
-    if (mbi.State != MEM_COMMIT) return false;
-    const DWORD protect = mbi.Protect;
-    if ((protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
-    constexpr DWORD kReadable = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ |
-        PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    if ((protect & kReadable) == 0) return false;
-    const uintptr_t region_start = reinterpret_cast<uintptr_t>(mbi.BaseAddress);
-    const uintptr_t region_end = region_start + mbi.RegionSize;
-    return addr >= region_start && (addr + bytes) <= region_end;
+    if (AddressIsOurs(a))
+        Write(f, "   * [%02u] %p  +0x%zx\n", i, (void*)a, (size_t)(a - g_self_base));
+    else
+        Write(f, "     [%02u] %p\n", i, (void*)a);
 }
 
-bool WriteModuleFrame(FILE* f, const char* tag, uintptr_t a)
+bool InAModule(uintptr_t a)
 {
     HMODULE hm = nullptr;
-    if (!a ||
-        !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-            reinterpret_cast<LPCSTR>(a), &hm) ||
-        !hm)
-        return false;
-    char full[MAX_PATH] = {};
-    char modname[MAX_PATH] = "?";
-    if (GetModuleFileNameA(hm, full, MAX_PATH)) {
-        const char* b = strrchr(full, '\\');
-        strncpy_s(modname, b ? b + 1 : full, _TRUNCATE);
-    }
-    const bool mine = AddressIsOurs(a);
-    const uintptr_t base = mine ? g_self_base : reinterpret_cast<uintptr_t>(hm);
-    Write(f, "   %c %s %p  %-28s  +0x%zx%s\n", mine ? '*' : ' ', tag, reinterpret_cast<void*>(a), modname,
-        static_cast<size_t>(a - base), mine ? "  <- look up in wwmi_dx12.map" : "");
-    return true;
+    return a &&
+        GetModuleHandleExA(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)a, &hm) &&
+        hm;
 }
 
-void WriteExceptionContextStack(FILE* f, const EXCEPTION_POINTERS* ep)
+void WriteBadCallCallers(FILE* f, const CONTEXT* fault)
 {
-    const EXCEPTION_RECORD* rec = ep ? ep->ExceptionRecord : nullptr;
-    if (rec && rec->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && rec->NumberParameters >= 2) {
-        const ULONG_PTR op = rec->ExceptionInformation[0];
-        Write(f, "  %s address %p\n",
-            op == 0       ? "reading"
-                : op == 1 ? "writing"
-                          : "executing",
-            reinterpret_cast<void*>(rec->ExceptionInformation[1]));
-    }
-#ifdef _M_X64
-    if (!ep || !ep->ContextRecord) return;
-    CONTEXT ctx = *ep->ContextRecord;
-    const DWORD64 orig_rsp = ctx.Rsp;
-    Write(f, "  regs: RIP=%p RSP=%p RBP=%p RAX=%p RCX=%p RDX=%p R8=%p R9=%p\n", reinterpret_cast<void*>(ctx.Rip),
-        reinterpret_cast<void*>(ctx.Rsp), reinterpret_cast<void*>(ctx.Rbp), reinterpret_cast<void*>(ctx.Rax),
-        reinterpret_cast<void*>(ctx.Rcx), reinterpret_cast<void*>(ctx.Rdx), reinterpret_cast<void*>(ctx.R8),
-        reinterpret_cast<void*>(ctx.R9));
-    Write(f, "  fault stack (unwound, '*' = ours):\n");
-    unsigned frame_idx = 0;
-    if (ctx.Rip == 0) {
-        Write(f, "     [00] 0000000000000000  (null RIP)\n");
-        frame_idx = 1;
-        if (IsReadablePtr(static_cast<uintptr_t>(ctx.Rsp), sizeof(DWORD64))) {
-            ctx.Rip = *reinterpret_cast<const DWORD64*>(static_cast<uintptr_t>(ctx.Rsp));
-            ctx.Rsp += sizeof(DWORD64);
-        } else {
-            frame_idx = 32;
+    if (!fault || InAModule((uintptr_t)fault->Rip)) return;
+    CONTEXT c = *fault;
+    __try {
+        c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+        c.Rsp += sizeof(DWORD64);
+        Write(f, "  called through a bad pointer from:\n");
+        for (unsigned i = 0; c.Rip; ++i) {
+            WriteFrame(f, i, (uintptr_t)c.Rip);
+            const DWORD64 sp = c.Rsp;
+            DWORD64 base = 0;
+            if (RUNTIME_FUNCTION* const fn = RtlLookupFunctionEntry(c.Rip, &base, nullptr)) {
+                void* handler_data = nullptr;
+                DWORD64 frame = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c.Rip, fn, &c, &handler_data, &frame, nullptr);
+            } else if (InAModule((uintptr_t)c.Rip)) {
+                c.Rip = *reinterpret_cast<const DWORD64*>(c.Rsp);
+                c.Rsp += sizeof(DWORD64);
+            } else {
+                break;
+            }
+            if (c.Rsp <= sp) break;
         }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        Write(f, "     (the stack could not be read further)\n");
     }
-    while (frame_idx < 32 && ctx.Rip != 0) {
-        char tag[16];
-        _snprintf_s(tag, sizeof(tag), _TRUNCATE, "[%02u]", frame_idx);
-        if (!WriteModuleFrame(f, tag, static_cast<uintptr_t>(ctx.Rip)))
-            Write(f, "     %s %p\n", tag, reinterpret_cast<void*>(ctx.Rip));
-        ++frame_idx;
-
-        DWORD64 img_base = 0;
-        const PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(ctx.Rip, &img_base, nullptr);
-        const DWORD64 prev_rip = ctx.Rip;
-        if (rf) {
-            PVOID handler_data = nullptr;
-            DWORD64 establisher_frame = 0;
-            RtlVirtualUnwind(
-                UNW_FLAG_NHANDLER, img_base, ctx.Rip, rf, &ctx, &handler_data, &establisher_frame, nullptr);
-            if (ctx.Rip == 0 || ctx.Rip == prev_rip) break;
-        } else {
-            if (!IsReadablePtr(static_cast<uintptr_t>(ctx.Rsp), sizeof(DWORD64))) break;
-            const DWORD64 next_rip = *reinterpret_cast<const DWORD64*>(static_cast<uintptr_t>(ctx.Rsp));
-            ctx.Rsp += sizeof(DWORD64);
-            if (next_rip == 0 || next_rip == prev_rip) break;
-            ctx.Rip = next_rip;
-        }
-    }
-    Write(f, "  stack qwords resolving to modules (RSP=%p):\n", reinterpret_cast<void*>(orig_rsp));
-    for (unsigned i = 0; i < 32; ++i) {
-        const uintptr_t slot = static_cast<uintptr_t>(orig_rsp) + static_cast<size_t>(i) * sizeof(DWORD64);
-        if (!IsReadablePtr(slot, sizeof(DWORD64))) break;
-        const uintptr_t val = static_cast<uintptr_t>(*reinterpret_cast<const DWORD64*>(slot));
-        char tag[24];
-        _snprintf_s(tag, sizeof(tag), _TRUNCATE, "[RSP+0x%02x]", i * 8u);
-        WriteModuleFrame(f, tag, val);
-    }
-#endif
 }
 
 LONG CALLBACK Handler(EXCEPTION_POINTERS* ep)
@@ -254,6 +195,7 @@ LONG CALLBACK Handler(EXCEPTION_POINTERS* ep)
         if (mine) Write(f, "  +0x%zx  <- look up in wwmi_dx12.map", (size_t)(a - g_self_base));
         Write(f, "\n");
     }
+    WriteBadCallCallers(f, ep->ContextRecord);
     fflush(f);
     fclose(f);
     if (g_cs_ready) LeaveCriticalSection(&g_cs);
@@ -280,7 +222,10 @@ int Filter(void* exception_pointers, const char* where)
             if (t_context) Write(f, "  context: %ls\n", t_context);
             Write(f, "  module base %p, build %s %s  (offsets resolve in that build's wwmi_dx12.map)\n",
                 (void*)g_self_base, WWMI_VERSION, WWMI_BUILD_SHA);
-            WriteExceptionContextStack(f, ep);
+            void* frames[32] = {};
+            const USHORT fn = RtlCaptureStackBackTrace(0, 32, frames, nullptr);
+            for (USHORT i = 0; i < fn; ++i) WriteFrame(f, i, (uintptr_t)frames[i]);
+            WriteBadCallCallers(f, ep ? ep->ContextRecord : nullptr);
             Write(f, "  -> skipped this call; the addon is off until the game restarts\n");
             fflush(f);
             fclose(f);

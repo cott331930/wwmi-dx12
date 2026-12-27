@@ -21,6 +21,7 @@
 #include "presence_tick.h"
 #include "../migoto/frame_analysis_driver.h" // FrameAnalysisArm -- Numpad 2
 #include "../core/fnv.h" // Fnv1a32 -- KEYGATE logs each namespace once
+#include "../core/game_residency.h"
 #include "../addon/addon.h"
 #include "../draw/draw_toggles.h"
 #include "../instrumentation/diag_arms.h"
@@ -100,7 +101,7 @@ HRESULT EngineFrame::Pass::Submit(ID3D12CommandQueue* game_queue)
         return E_INVALIDARG;
     }
     ID3D12CommandList* lists[] = { cl.Get() };
-    RemovalPin::OnExecute(g_addon.d3d12_device, cl.Get(), (int)D3D12_COMMAND_LIST_TYPE_DIRECT,
+    RemovalPin::OnExecute(g_addon.d3d12_device, game_queue, cl.Get(), (int)D3D12_COMMAND_LIST_TYPE_DIRECT,
         (int)game_queue->GetDesc().Type, "present-pass submit");
     game_queue->ExecuteCommandLists(1, lists);
     slot_fence[slot] = ++counter;
@@ -335,11 +336,18 @@ void EngineFrame::DebugHotkeys(bool focused)
         }
     }
     const bool np2 = focused && (GetAsyncKeyState(VK_NUMPAD2) & 0x8000) != 0;
-    // The overlay's G2 from the keyboard, for moments the overlay cannot be opened (an ult, a cutscene).
+    static bool s_np6 = false;
+    const bool np6 = focused && (GetAsyncKeyState(VK_NUMPAD6) & 0x8000) != 0;
+    // The overlay's G2 / G3 from the keyboard, for moments the overlay cannot be opened (an ult, a cutscene).
     if (np2 && !s_np2 && g_addon.capture_mode) {
         logger::write("USER-MARK frame=%u (Numpad 2: G2 char dump)", g_frame_id);
         MigotoPort::FrameAnalysisArm(1, /*char_only*/ true, /*log_only*/ false);
     }
+    if (np6 && !s_np6 && g_addon.capture_mode) {
+        logger::write("USER-MARK frame=%u (Numpad 6: G3 full dump)", g_frame_id);
+        MigotoPort::FrameAnalysisArm(1, /*char_only*/ false, /*log_only*/ false);
+    }
+    s_np6 = np6;
     s_np2 = np2;
 #endif
     if (!g_debug) return;
@@ -409,6 +417,7 @@ void EngineFrame::PresentPasses(Frame& f, std::vector<ChainProf>& cp)
                 const_cast<void*>(g_frames.claim_exec_queue.load(std::memory_order_relaxed))),
             reinterpret_cast<ID3D12CommandQueue*>(g_frames.present_queue.load(std::memory_order_relaxed)) };
         GpuProgressTick((ID3D12Device*)f.sc->get_device()->get_native(), qs, 3);
+        g_game_residency.Sweep(g_addon.d3d12_device);
     }
 #ifdef WWMI_DEBUG
     if (g_tex_trace.Armed()) g_tex_trace.Line("present: the [Present] pre pass runs");
@@ -499,6 +508,7 @@ void EngineFrame::SubmitList(Frame& f)
     HotPath::GpuBracketEnd(f.cl, f.hp);
     g_gpu_timer.End(f.cl, f.gt);
     const HRESULT pd_close = f.pass->Submit(subq);
+    if (FAILED(pd_close)) IbHash::NotSubmitted();
     if (pd_probe) {
         logger::write("PRESENTDRAW frame f=%u present_cl=%p close_hr=%08lX queue=%p (on_present queue %p) "
                       "bb=%p index=%u observed_state=0x%x swapchain=%p color_space=%u x34_flushed=%d",

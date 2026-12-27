@@ -12,7 +12,6 @@
 #include "../addon/settings.h"
 #include "draw_toggles.h"
 #include "../textures/tex_toggles.h"
-#include "../textures/tex_identity.h"
 #include "../textures/mod_texture_store.h"
 #include "../migoto/dx12_pipeline.h"
 #include "../migoto/dx12_wrap.h"
@@ -35,10 +34,10 @@ void SectionPsStamper::ForThisFrame()
 unsigned SectionPsStamper::GameMip(int dm, int comp, unsigned reg, const HeapKey& at)
 {
     ResInfo ri{};
-    if (!g_descriptors.Find(at, ri) || !ri.res || ri.is_buffer) return ModTextureStore::kMipUnknown;
-    TexInfo d{};
-    if (!g_tex_identity.DimsOf(reinterpret_cast<uint64_t>(ri.res), &d) || !d.width) return ModTextureStore::kMipUnknown;
-    const uint64_t side = (std::max)((uint64_t)d.width, (uint64_t)d.height);
+    if (!g_descriptors.Find(at, ri) || !g_resources.ViewedLive(ri)) return ModTextureStore::kMipUnknown;
+    const D3D12_RESOURCE_DESC d = ri.res->GetDesc();
+    if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D) return ModTextureStore::kMipUnknown;
+    const uint64_t side = (std::max)(d.Width, (UINT64)d.Height);
     const uint64_t key = (uint64_t)(uint32_t)CompKey(dm, comp) * MigotoPort::kMaxSRV + reg;
     std::unordered_map<uint64_t, uint64_t>& game_side = CurrentSet().State<PerSet>().game_side;
     uint64_t most = 0;
@@ -67,7 +66,7 @@ void SectionPsStamper::PlanStamps(SectionPsStamps& out, device* dev, const RootP
     const int si = MigotoPort::StageIndex('p');
     const DxilSrvRegs ps_regs = g_pipelines.SrvRegs(pso, 'p');
     for (unsigned r = 0; r < MigotoPort::kMaxSRV; ++r) {
-        if ((int32_t)(st.srv_gen[si][r] - gen0) <= 0) continue;
+        if (!MigotoPort::SetSince(st.srv_gen[si][r], gen0)) continue;
         if (!ps_regs.reads(r)) {
             if (g_debug && DiagOnce("PS-SLOT-UNREAD", CompKey(dm, comp) * 128 + (int)r))
                 logger::write("PS-SLOT-STAMP mod=%d comp=%d ps-t%u: the pixel shader does not read it -- not stamped",
@@ -134,13 +133,13 @@ SectionPsStamps SectionPsStamper::Plan(
     const MigotoPort::PipeState& st = MigotoPort::State();
     const int si = MigotoPort::StageIndex('p');
     bool any = false;
-    for (unsigned r = 0; r < MigotoPort::kMaxSRV && !any; ++r) any = (int32_t)(st.srv_gen[si][r] - gen0) > 0;
+    for (unsigned r = 0; r < MigotoPort::kMaxSRV && !any; ++r) any = MigotoPort::SetSince(st.srv_gen[si][r], gen0);
     device* dev = cmd_list->get_device();
     const uint64_t layh = g_command_lists.GfxLayout(cmd_list);
     static_assert(MigotoPort::kMaxSRV == RegisterFileWidth(TargetClass::ShaderResource),
         "PipeState and the register map disagree on the SRV file width");
     RegBind t_ps[MigotoPort::kMaxSRV];
-    if (!g_layouts.WithRegMap(layh, [&](const LayoutRegMap& m) { memcpy(t_ps, m.t_ps, sizeof t_ps); })) {
+    if (!g_layouts.WithRegMap(layh, [&](const LayoutRegMap& m) { m.t_ps.CopyTo(t_ps, MigotoPort::kMaxSRV); })) {
         if (any && g_debug && DiagOnce("PS-SLOT-NOMAP", (int)(layh ^ (layh >> 32))))
             logger::write(
                 "PS-SLOT-STAMP mod=%d comp=%d: no register map for layout %llx -- the section's ps-tN not applied", dm,
