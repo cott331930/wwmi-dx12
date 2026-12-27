@@ -211,6 +211,7 @@ int ShapekeyIdentity::FindU0ByGeometry(
     Fits fits;
     g_resources.ForEachBuffer([&](uint64_t, const ResInfo& ri) {
         if (!ri.res || ri.size < lo || ri.size > hi) return false;
+        if (g_buffer_reloc.BirthBytes(reinterpret_cast<uint64_t>(ri.res), nullptr)) return false;
         if (!PortApi::ShapeKeyCallbackDeclaresHash(PortApi::GameComputeUavBufferHash(ri.size))) return false;
         fits.emplace_back(ri.res, ri.size);
         return false;

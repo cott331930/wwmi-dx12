@@ -7,6 +7,7 @@ struct PanelEntry {
 };
 
 void DrawPerfPanel();
+void DrawMonitorPanel();
 #ifdef WWMI_DEBUG
 void DrawInjectionPanel();
 void DrawTexturePanel();
@@ -20,6 +21,7 @@ void DrawMorphDumpPanel();
 
 inline constexpr PanelEntry kOverlayPanels[] = {
     { "instrumentation/perf_panel.cpp", DrawPerfPanel },
+    { "instrumentation/monitor_panel.cpp", DrawMonitorPanel },
 #ifdef WWMI_DEBUG
     { "draw/draw_panel.cpp", DrawInjectionPanel },
     { "textures/tex_panel.cpp", DrawTexturePanel },

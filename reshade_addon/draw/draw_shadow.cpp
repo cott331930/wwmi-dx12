@@ -12,6 +12,7 @@
 #include "draw_toggles.h"
 #include "../hooks/command_list_registry.h"
 #include "../instrumentation/diag_arms.h"
+#include "../instrumentation/live_monitor.h"
 #include "../mods/mod_set.h"
 
 using namespace reshade::api;
@@ -232,6 +233,9 @@ bool CastModShadows(DrawContext& ctx)
         }
         already_replaced = (drew_n > 0);
         g_shadow_casts.NoteReplaced(target, already_replaced);
+        if (!already_replaced)
+            g_live_monitor.NoteEvent(MonitorEventKind::ShadowMiss, dc.shadow_mod, -1,
+                "dsv=%llx pass=%u comps=%d drew=0", (unsigned long long)dc.shadow_dsv, dc.shadow_pass, comp_n);
         if (g_diag_arms.shadow_recog_watch.load(std::memory_order_relaxed) > 0) {
             const uint64_t vkey = ((uint64_t)(uint32_t)target.vx << 32) ^ (uint64_t)(uint32_t)target.vy ^
                 ((uint64_t)(uint32_t)target.vw << 16) ^ (uint64_t)(uint32_t)target.vh;

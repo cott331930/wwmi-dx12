@@ -139,6 +139,12 @@
     <ClCompile Include="reshade_addon\instrumentation\perf_panel.cpp">
       <Filter>instrumentation</Filter>
     </ClCompile>
+    <ClCompile Include="reshade_addon\instrumentation\live_monitor.cpp">
+      <Filter>instrumentation</Filter>
+    </ClCompile>
+    <ClCompile Include="reshade_addon\instrumentation\monitor_panel.cpp">
+      <Filter>instrumentation</Filter>
+    </ClCompile>
     <ClCompile Include="reshade_addon\draw\draw_hook.cpp">
       <Filter>draw</Filter>
     </ClCompile>

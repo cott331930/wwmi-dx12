@@ -16,6 +16,7 @@
 #include "dispatch/dispatch_parts.h"
 #include "present/present_hook.h"
 #include "instrumentation/watchdogs.h"
+#include "instrumentation/live_monitor.h"
 #include "instrumentation/debug_pipe.h"
 #include "rabbitfx/rfx_patch.h" // RfxPatchWorker::Stop
 #include "rabbitfx/mod_pso_worker.h"
@@ -556,6 +557,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon_module, HMODULE)
 
 extern "C" __declspec(dllexport) void AddonUninit(HMODULE addon_module, HMODULE)
 {
+    g_live_monitor.Shutdown();
     g_debug_layer.Detach();
     PortApi::SaveSettingsOnExit();
     g_watchdogs.Stop(); // no thread of this DLL may outlive its mapping

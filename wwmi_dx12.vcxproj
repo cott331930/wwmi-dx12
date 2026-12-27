@@ -109,6 +109,8 @@ exit /b 0</Command>
     <ClCompile Include="reshade_addon\instrumentation\diag_arms.cpp" />
     <ClCompile Include="reshade_addon\instrumentation\uav_stalker.cpp" />
     <ClCompile Include="reshade_addon\instrumentation\perf_panel.cpp" />
+    <ClCompile Include="reshade_addon\instrumentation\live_monitor.cpp" />
+    <ClCompile Include="reshade_addon\instrumentation\monitor_panel.cpp" />
     <ClCompile Include="reshade_addon\draw\draw_hook.cpp" />
     <ClCompile Include="reshade_addon\draw\draw_claim.cpp" />
     <ClCompile Include="reshade_addon\draw\draw_probes.cpp" />

@@ -394,16 +394,19 @@ void ShapekeyResolver::ResolveU1(command_list* cmd_list, SkU0Ident& ck, ID3D12Re
     if (live1) {
         ID3D12Resource* pub1 = rb_res;
         unsigned b1 = rb_size;
-        if (g_present_toggles.allow_buffer_resize) {
-            const unsigned h1 = PortApi::GameComputeUavBufferHash(rb_size);
-            const BufResize w1 = g_buffer_reloc.Declared(h1);
-            if (w1.bytes() > (uint64_t)rb_size) {
-                ID3D12Resource* big1 = nullptr;
-                uint64_t bva1 = 0;
-                if (g_buffer_reloc.Ensure(cmd_list, rb_res, rb_size, h1, w1, &big1, &bva1)) {
-                    pub1 = big1;
-                    b1 = (unsigned)w1.bytes();
-                }
+        const unsigned h1 = PortApi::GameComputeUavBufferHash(rb_size);
+        BufResize w1{};
+        if (g_present_toggles.allow_buffer_resize) w1 = g_buffer_reloc.Declared(h1);
+        const bool need_widen1 = w1.bytes() > (uint64_t)rb_size;
+        const bool need_shadow1 =
+            !need_widen1 && g_sk_toggles.drain_on_dispatch_close && g_sk_toggles.shadow_unwidened && rb_size > 0;
+        if (need_widen1 || need_shadow1) {
+            const BufResize req1 = need_widen1 ? w1 : BufResize{ rb_size, 1u };
+            ID3D12Resource* big1 = nullptr;
+            uint64_t bva1 = 0;
+            if (g_buffer_reloc.Ensure(cmd_list, rb_res, rb_size, h1, req1, &big1, &bva1)) {
+                pub1 = big1;
+                b1 = (unsigned)req1.bytes();
             }
         }
         u1_res = pub1;
@@ -558,16 +561,19 @@ void ShapekeyResolver::Publish(command_list* cmd_list, uint64_t cs_hash, uint32_
             ID3D12Resource* pub_res = cand;
             unsigned pub_bytes = cand_bytes;
             uint64_t pub_va = live_va;
-            if (g_present_toggles.allow_buffer_resize) {
-                const BufResize want = g_buffer_reloc.Declared(cand_hash);
-                if (want.bytes() > (uint64_t)cand_bytes) {
-                    ID3D12Resource* big = nullptr;
-                    uint64_t big_va = 0;
-                    if (g_buffer_reloc.Ensure(cmd_list, cand, cand_bytes, cand_hash, want, &big, &big_va)) {
-                        pub_res = big;
-                        pub_bytes = (unsigned)want.bytes();
-                        pub_va = big_va;
-                    }
+            BufResize want{};
+            if (g_present_toggles.allow_buffer_resize) want = g_buffer_reloc.Declared(cand_hash);
+            const bool need_widen = want.bytes() > (uint64_t)cand_bytes;
+            const bool need_shadow = !need_widen && g_sk_toggles.drain_on_dispatch_close &&
+                g_sk_toggles.shadow_unwidened && cand_bytes > 0;
+            if (need_widen || need_shadow) {
+                const BufResize req = need_widen ? want : BufResize{ cand_bytes, 1u };
+                ID3D12Resource* big = nullptr;
+                uint64_t big_va = 0;
+                if (g_buffer_reloc.Ensure(cmd_list, cand, cand_bytes, cand_hash, req, &big, &big_va)) {
+                    pub_res = big;
+                    pub_bytes = (unsigned)req.bytes();
+                    pub_va = big_va;
                 }
             }
             ck.push = PortApi::PushGameComputeUav(0, pub_res, pub_bytes, pub_va);

@@ -7,6 +7,7 @@
 #include "../textures/mod_texture_store.h"
 #include "../instrumentation/diag_gate.h"
 #include "../instrumentation/diag_arms.h"
+#include "../instrumentation/live_monitor.h"
 #include "../instrumentation/profiler.h"
 #include "../mods/component_table.h"
 #include "../mods/game_cb_reader.h"
@@ -107,6 +108,8 @@ static void TexNoSwapNote(uint64_t heap, uint32_t off, ID3D12Resource* res, cons
     logger::write("TEXNOSWAP f=%u heap=%llx slot=%u by %s: res=%p %ux%u m%u fmt=%u hash=%08x rule=%08x -- %s",
         g_frame_id, (unsigned long long)heap, off, how, (void*)res, di.width, di.height, di.mips, di.format, h, rule,
         !h ? "no identity yet" : "a target, no mod SRV selected");
+    g_live_monitor.NoteEvent(MonitorEventKind::TexNoSwap, -1, -1, "%s %ux%u h=%08x rule=%08x", how, di.width, di.height,
+        h, rule);
 }
 
 void DescriptorShadow::DescriptorsWritten(device* device, uint32_t count, const descriptor_table_update* updates)

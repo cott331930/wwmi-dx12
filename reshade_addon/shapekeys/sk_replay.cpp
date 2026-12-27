@@ -4,6 +4,7 @@
 #include "../hooks/command_list_registry.h"
 #include "../mods/mod_set.h"
 #include "../instrumentation/gpu_timer.h"
+#include "../instrumentation/live_monitor.h"
 #include "../instrumentation/sk_ring.h"
 #include "../instrumentation/morph_dump.h"
 #include "../instrumentation/profiler.h"
@@ -52,7 +53,7 @@ bool ShapekeyReplay::FirstDrawThisFrame(int mod_id, ID3D12Resource* inst, const 
             MorphDump::RecordDrain(dr);
             return false;
         } else {
-            if (s.frame && logger::enabled(1)) {
+            if (s.frame && (logger::enabled(1) || g_live_monitor.Active())) {
                 report = true;
                 rep_frame = s.frame;
                 rep_draws = s.draws;
@@ -84,9 +85,13 @@ bool ShapekeyReplay::FirstDrawThisFrame(int mod_id, ID3D12Resource* inst, const 
             if (pass_at >= 0 && at < pass_at) ++before;
         }
         if (earliest == 0x7fffffff) earliest = -1;
+        if (before > 0 || unsub > 0)
+            g_live_monitor.NoteEvent(MonitorEventKind::SkOrder, mod_id, -1,
+                "f=%u pass@%d earliest@%d disp@%d before=%d unsub=%d", rep_frame, pass_at, earliest, disp_at, before,
+                unsub);
         const uint64_t key = (uint64_t)rep_nlists * 1000000000ull + (uint64_t)(pass_at + 1) * 1000000ull +
             (uint64_t)(disp_at + 3) * 1000ull + (uint64_t)(before + 1);
-        if (DiagChanged("SHAPEKEY-ORDER", SkInstDiagKey(mod_id, inst), key))
+        if (logger::enabled(1) && DiagChanged("SHAPEKEY-ORDER", SkInstDiagKey(mod_id, inst), key))
             logger::write("SHAPEKEY-ORDER mod=%d inst=%p f=%u: %u draw(s) across %u list(s); pass@%d "
                           "earliest@%d disp@%d before=%d unsubmitted=%d (submissions seen: %llu). "
                           "before>0 counts lists whose draws read last frame's positions. "
@@ -111,6 +116,7 @@ void ShapekeyReplay::OwnBufFallback(
             uint64_t own_va = 0;
             g_resources.ForEachBuffer([&](uint64_t va, const ResInfo& ri) {
                 if (!ri.size || !ri.res) return false;
+                if (g_buffer_reloc.BirthBytes(reinterpret_cast<uint64_t>(ri.res), nullptr)) return false;
                 if (PortApi::GameComputeUavBufferHash(ri.size) != want) return false;
                 own = ri.res;
                 own_bytes = ri.size;
@@ -482,10 +488,14 @@ void ShapekeyReplay::RunPasses(
         logger::write("SKINST mod=%d ns='%ls' inst=%p: first drain of this instance -- %zu list(s), u0=%p (%u B); "
                       "%zu of this mod's lists wait for another instance",
             mod_id, ns.c_str(), (void*)inst, lists.size(), (void*)u0_res, u0_bytes, other_inst_lists);
-    else if (lists.empty() && other_inst_lists && DiagOnce("SKINST-WAIT", SkInstDiagKey(mod_id, inst)))
-        logger::write("SKINST-WAIT mod=%d ns='%ls' inst=%p: nothing queued for this draw's vb6; %zu of this mod's "
-                      "lists wait for instance %p",
-            mod_id, ns.c_str(), (void*)inst, other_inst_lists, (void*)other_inst);
+    else if (lists.empty() && other_inst_lists) {
+        g_live_monitor.NoteEvent(MonitorEventKind::SkWait, mod_id, -1, "inst=%p waiting (%zu lists for %p)",
+            (void*)inst, other_inst_lists, (void*)other_inst);
+        if (DiagOnce("SKINST-WAIT", SkInstDiagKey(mod_id, inst)))
+            logger::write("SKINST-WAIT mod=%d ns='%ls' inst=%p: nothing queued for this draw's vb6; %zu of this mod's "
+                          "lists wait for instance %p",
+                mod_id, ns.c_str(), (void*)inst, other_inst_lists, (void*)other_inst);
+    }
     if (lists.empty()) {
         dr.matched = 0;
         dr.left = (unsigned)left_for_others;

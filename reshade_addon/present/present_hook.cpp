@@ -23,6 +23,7 @@
 #include "../ui/overlay.h" // DrawStoppedNotice
 #include "../instrumentation/hot_path.h"
 #include "../instrumentation/perf_monitor.h"
+#include "../instrumentation/live_monitor.h"
 #include "../hud/uid_hide.h"
 #include "../textures/tex_replace.h"
 #include "../textures/tex_budget.h"
@@ -264,6 +265,7 @@ void FrameStepper::Step(command_queue* queue, swapchain* sc, bool at_present)
         if (r > 0) g_diag_arms.shadow_recog_watch.store(r - 1, std::memory_order_relaxed);
     }
     g_tex_select.TickFlickerWatch(); // B4, same rule: a budget that actually expires
+    g_live_monitor.EndFrame(g_frame_id, GameFocused());
     PROF(PROF_PresTail); // on_present's tail: shapekey / ibhash drain / diag
     MigotoPort::SkCapDrain();
     {

@@ -10,6 +10,7 @@
 #include "../addon/settings.h"
 #include "../migoto/port_api.h"
 #include "../instrumentation/diag_gate.h"
+#include "../instrumentation/live_monitor.h"
 #include "../core/log.h"
 #include "../core/ns_hash.h"
 #include <vector>
@@ -89,6 +90,8 @@ void TexSelector::FlickerWatch(uint32_t hash, int sel)
     PortApi::TextureOverrideSection(hash, owner, std::size(owner));
     logger::write(
         "TEXFLICKER hash=%08lx  %d -> %d   [%ls]", (unsigned long)hash, was, sel, owner[0] ? owner : L"(no section)");
+    g_live_monitor.NoteEvent(MonitorEventKind::TexFlicker, -1, -1, "hash=%08lx sel %d->%d", (unsigned long)hash, was,
+        sel);
 }
 
 void TexSelector::TickFlickerWatch()

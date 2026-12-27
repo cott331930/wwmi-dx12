@@ -20,6 +20,7 @@
 #include "../textures/mod_texture_store.h"
 #include "../migoto/shim_unmet.h"
 #include "../addon/addon.h"
+#include "../instrumentation/live_monitor.h"
 #include "../mods/mod_set.h"
 
 using namespace reshade::api;
@@ -64,7 +65,7 @@ void PresentDiag::MonitorConfig()
 
 void PresentDiag::QueueDiag(command_queue* queue)
 {
-    if (g_debug) {
+    if (g_debug || g_live_monitor.Active()) {
         const void* pq = queue ? (const void*)queue->get_native() : nullptr;
         const void* gq = g_frames.claim_exec_queue.load(std::memory_order_relaxed);
         if (pq && gq) {

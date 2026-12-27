@@ -5,6 +5,7 @@
 #include "draw_hook.h"
 #include "../mods/character_recognition.h"
 #include "../instrumentation/gpu_timer.h"
+#include "../instrumentation/live_monitor.h"
 #include "../instrumentation/removal_pin.h"
 #include "../mods/component_table.h"
 #include "../mods/game_cb_reader.h"
@@ -445,6 +446,9 @@ static void BindRelocatedBuffers(ComponentRun& run, ID3D12Resource* sk_inst)
         }
         if (!have_my_u0 || rb.res != my_u0) {
             if (q == 6) v6 = 2;
+            if (have_my_u0)
+                g_live_monitor.NoteEvent(MonitorEventKind::RelocDecline, dm, wc ? wc->index : -1,
+                    "vb%u reloc=%p != u0=%p (have=%d)", q, (void*)rb.res, (void*)my_u0, (int)have_my_u0);
             if (logger::enabled(1)) {
                 static const char kRelocBindSite = 0;
                 if (DiagOnce((const void*)&kRelocBindSite, dm * 8 + (int)q))
@@ -595,6 +599,11 @@ static bool FinishSection(ComponentRun& run, bool ran, bool skip_orig, ID3D12Res
     ++unit.sect_runs;
     if (ran && skip_orig) ++unit.skip_orig;
     if (ran) unit.replaced += run.did;
+    if (g_live_monitor.Active()) {
+        const auto& gs = g_command_lists.Gfx(da.cmd_list);
+        g_live_monitor.NoteComponentDraw(dm, wc->index, da.draw_rt.rtv_count, ctx.claim.full_shadow, gs.stencil_ref,
+            gs.gfx_pso, ran && (skip_orig || run.did > 0));
+    }
     if (!ran) return false;
     g_draw_stats.draw_replace_count += run.did;
     g_draw_stats.wwmi_geom_count += run.did;

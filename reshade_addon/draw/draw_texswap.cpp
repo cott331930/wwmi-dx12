@@ -22,6 +22,7 @@
 #include "../textures/mod_texture_store.h"
 #include "../migoto/port_api.h"
 #include "../instrumentation/diag_arms.h"
+#include "../instrumentation/live_monitor.h"
 #include "../addon/addon.h"
 #include "../mods/mod_set.h"
 #include "../textures/tex_dangling.h"
@@ -245,6 +246,10 @@ void StampClaimedTextures(DrawContext& ctx)
                         const bool sel_flip = it->second.sel != sel;
                         if (g_frame_id > it->second.frame && g_frame_id - it->second.frame <= 2 &&
                             (hash_flip || stamp_flip || sel_flip)) {
+                            if (stamp_flip || sel_flip || sel >= 0 || it->second.sel >= 0)
+                                g_live_monitor.NoteEvent(MonitorEventKind::TexFlip, dc.mc->mod_id, dc.mc->comp_idx,
+                                    "p%d t%u %08x->%08x sel %d->%d", p, s, it->second.hash, local_hash[s],
+                                    it->second.sel, sel);
                             if (++s_flips <= 256 && ++logged <= 8)
                                 logger::write(
                                     "TEXFLIP mod=%d comp=%d ps=%016llx #%d idx=%u+%u p=%d t%u heap=%p slot=%u: f%u res=%p hash=%08x %s%p sel=%d -> f%u res=%p hash=%08x %s%p sel=%d (inplace=%d, flip #%u)",

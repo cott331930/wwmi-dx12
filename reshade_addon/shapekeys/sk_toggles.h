@@ -18,6 +18,7 @@ struct ShapekeyToggles {
     bool shader_hash_alias = true;
     bool game_batches = true; // A22: a mod's DX11 batch numbers answered with the game's (sk_batch_fix.h)
     bool drain_on_dispatch_close = true; // I4: drain shapekeys on the dispatch list before Close()
+    bool shadow_unwidened = true; // shadow non-widened u0/u1 into OwnedBuffer so dispatch-close drain runs for all mods
 #ifdef WWMI_DEBUG
     bool dbg_skip_vb6_bind = false; // I20: keep I1 running, skip IASetVertexBuffers(6)
     bool dbg_skip_run_lists = false; // I21: keep u0/u1 clear + RepublishBindings, skip RunLists
